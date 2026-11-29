@@ -93,11 +93,14 @@ export const StockLotButton: React.FC<{
       ? L(`📦 Lots (${active.length}/${orders.length})`, `📦 批次 (${active.length}/${orders.length})`)
       : L(`📦 Lots (${active.length})`, `📦 批次 (${active.length}笔)`);
 
+  // Under the button: the lots in profit, or else the cheapest open lot with its move on a third line.
   let hint = "";
+  let hintPct: number | null = null;
   if (hasProf) {
     hint = L(`🟢 ${profitable.length} in profit ${signed(profSum)}`, `🟢 ${profitable.length}笔浮盈 ${signed(profSum)}`);
   } else if (lowest) {
-    hint = `${L("Lowest", "最低")} ${usd(lowest.unit_cost)}${lowest.open_pnl_pct != null ? ` (${pct(lowest.open_pnl_pct)})` : ""}`;
+    hint = `${L("Lowest", "最低")} ${usd(lowest.unit_cost)}`;
+    hintPct = lowest.open_pnl_pct ?? null;
   }
 
   return (
@@ -142,6 +145,9 @@ export const StockLotButton: React.FC<{
         >
           {hint}
         </span>
+      ) : null}
+      {hintPct != null ? (
+        <span style={{ fontSize: 11, color: hintPct >= 0 ? UP : DOWN, whiteSpace: "nowrap" }}>{pct(hintPct)}</span>
       ) : null}
     </div>
   );

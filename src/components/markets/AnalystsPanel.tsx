@@ -37,10 +37,9 @@ export const AnalystCell: React.FC<{ s?: AnalystSummary; price?: number | null; 
       <button type="button" onClick={onToggle} title="Every firm's rating and price target"
               style={{ background: "transparent", border: 0, padding: 0, cursor: "pointer", color: "inherit", textAlign: "left", font: "inherit" }}>
         <b>{target ? usd(target, 0) : "—"}</b>
-        {upside != null ? <span style={{ color: upside >= 0 ? UP : DOWN, marginLeft: 4 }}>{pct(upside)}</span> : null}
         <span style={{ ...muted, marginLeft: 4 }}>{open ? "▴" : "▾"}</span>
       </button>
-      {/* Two lines: the target, then the ratings with the latest change; the details on hover */}
+      {/* Three lines: the target, the ratings with the latest change, the target against the price; the details on hover */}
       {n || s.latest || s.up_30d || s.down_30d ? (
         <span style={{ ...sub, whiteSpace: "nowrap" }}
               title={[`${s.buy} buy · ${s.hold} hold · ${s.sell} sell`,
@@ -61,6 +60,7 @@ export const AnalystCell: React.FC<{ s?: AnalystSummary; price?: number | null; 
           ) : null}
         </span>
       ) : null}
+      {upside != null ? <span style={{ ...sub, color: upside >= 0 ? UP : DOWN }} title="The mean target against the current price">{pct(upside)}</span> : null}
     </div>
   );
 };

@@ -139,13 +139,14 @@ const refTitle = (q?: Holding["quote"]): string =>
     : q?.ref_basis === "prev_close" ? `vs prev close ${usd(q.ref_price)} (after-hours close not available)` : "";
 
 const PriceCell: React.FC<{ q: Holding["quote"] }> = ({ q }) => {
+  const [lang] = useLang();
   if (q.price == null && q.pending) return <span style={muted}>⏳ Loading quote…</span>;
   if (q.price == null && /not found/i.test(q.error || "")) return <span style={{ color: DOWN }}>Symbol not found, check the spelling</span>;
   if (q.price == null) return <span style={{ color: DOWN }} title={q.error}>No quote</span>;
   const ext = q.session === "pre" || q.session === "post";
   const postClose = q.session === "closed" && q.price_basis === "post_close";
   const extMove = (ext || postClose) && q.regular_price && q.session_change_pct != null;
-  // Two lines: the price with its session, then the extended-hours move. The rest is on hover.
+  // Up to three lines: the price with its session, the regular close, the extended-hours move. The rest is on hover.
   const details = [
     (ext || postClose) && q.regular_price ? `Close ${usd(q.regular_price)}` : "",
     extMove ? `${postClose ? "After hours" : SESSION_LABEL[q.session!]} ${pct(q.session_change_pct!)}` : "",
@@ -160,8 +161,10 @@ const PriceCell: React.FC<{ q: Holding["quote"] }> = ({ q }) => {
       {q.stale ? <span style={{ ...pill("#dd7e95"), fontSize: 10.5, padding: "0 6px", marginLeft: 4 }}>Stale</span> : null}
       {q.source === "cnbc" && q.session === "regular" ? <span style={{ ...pill("#99a0a8"), fontSize: 10.5, padding: "0 6px", marginLeft: 4 }}>CNBC</span> : null}
       {extMove ? (
-        <span style={sub}>{postClose ? "AH" : SESSION_LABEL[q.session!]} <span style={{ color: color(q.session_change) }}>{pct(q.session_change_pct!)}</span>
-          <span style={{ marginLeft: 4 }}>· {usd(q.regular_price)}</span></span>
+        <>
+          <span style={sub}>{tr(lang, "Close", "收盘")} {usd(q.regular_price)}</span>
+          <span style={sub}>{postClose ? tr(lang, "AH", "盘后") : SESSION_LABEL[q.session!]} <span style={{ color: color(q.session_change) }}>{pct(q.session_change_pct!)}</span></span>
+        </>
       ) : null}
     </div>
   );
@@ -722,10 +725,12 @@ const Holdings: React.FC = () => {
                     <td style={{ ...cell, ...right, whiteSpace: "nowrap" }} title={`Cost ${usd(h.cost)}`}><Tag>Mine</Tag><b>{usd(h.avg_cost)}</b>
                       <span style={sub}><Tag>FIFO</Tag>{usd(h.fifo_avg_cost)}</span></td>
                     <td style={{ ...cell, ...right, whiteSpace: "nowrap" }} title={`${qty(h.quantity)} shares${h.weight != null ? ` · ${h.weight.toFixed(1)}% of the portfolio` : ""}`}><b>{usd(h.market_value)}</b>
-                      <span style={sub}>{h.weight != null ? `${h.weight.toFixed(1)}% · ` : ""}{h.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })} sh</span></td>
-                    <td style={{ ...cell, ...right, color: color(h.unrealized), whiteSpace: "nowrap" }}><b>{signed(h.unrealized)}</b>
-                      <span style={sub}><span style={{ color: color(h.unrealized) }}>{pct(h.unrealized_pct)}</span>
-                        <span style={{ marginLeft: 6 }}><Tag>FIFO</Tag><span style={{ color: color(h.fifo_unrealized) }}>{signed(h.fifo_unrealized)}</span></span></span></td>
+                      <span style={sub}>{h.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })} sh</span>
+                      {h.weight != null ? <span style={sub}>{h.weight.toFixed(1)}% {tr(pageLang, "of total", "仓位")}</span> : null}</td>
+                    <td style={{ ...cell, ...right, color: color(h.unrealized), whiteSpace: "nowrap" }}
+                        title={`Mine ${signed(h.unrealized)} (${pct(h.unrealized_pct)}) · FIFO ${signed(h.fifo_unrealized)}`}><b>{signed(h.unrealized)}</b>
+                      <span style={sub}><Tag>FIFO</Tag><span style={{ color: color(h.fifo_unrealized) }}>{signed(h.fifo_unrealized)}</span></span>
+                      <span style={{ ...sub, color: color(h.unrealized) }}>{pct(h.unrealized_pct)}</span></td>
                     <td style={cell} onClick={(e) => e.stopPropagation()}>
                       {actions[h.symbol] || !news?.hints[h.symbol] ? <ActionCell a={actions[h.symbol]} /> : null}
                       <NewsHint j={news?.hints[h.symbol]} labels={news?.labels} track={news?.track?.text} />
