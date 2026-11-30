@@ -4,6 +4,7 @@ import { useLang, tr } from "../lang";
 import Holdings from "./Holdings";
 import Briefs from "./Briefs";
 import Keywords from "./Keywords";
+import SmartMoney from "./SmartMoney";
 import QuantModelPanel from "../components/QuantModelPanel";
 import PositionsPanel from "../components/PositionsPanel";
 import TaskMonitorPanel from "../components/TaskMonitorPanel";
@@ -52,8 +53,8 @@ const Dashboard: React.FC = () => {
     const [reviewOpen, setReviewOpen] = React.useState(false);
     const username = localStorage.getItem("username");
     const kw = useKeywordSummary();
-    type Tab = "quant" | "holdings" | "briefs" | "news_rag" | "positions" | "tasks" | "keywords" | AgentModule;
-    const TABS: Tab[] = ["quant", "holdings", "briefs", "news_rag", "positions", "tasks", "keywords", "jobs", "budget", "time"];
+    type Tab = "quant" | "holdings" | "smart" | "briefs" | "news_rag" | "positions" | "tasks" | "keywords" | AgentModule;
+    const TABS: Tab[] = ["quant", "holdings", "smart", "briefs", "news_rag", "positions", "tasks", "keywords", "jobs", "budget", "time"];
     // Tabs merged into Quant Model (2026-11-08); old ?tab= links still land there.
     const LEGACY: Record<string, Tab> = { signals: "quant", performance: "quant", strategy: "quant" };
     // ?tab=briefs opens straight on a tab
@@ -132,6 +133,7 @@ const Dashboard: React.FC = () => {
             <div style={{ display: "flex", gap: "10px", marginBottom: "16px", flexWrap: "wrap" }}>
                 <button onClick={() => setTab("quant")} style={tabStyle(tab === "quant")}>Quant Model</button>
                 <button onClick={() => setTab("holdings")} style={tabStyle(tab === "holdings")}>My Holdings</button>
+                <button onClick={() => setTab("smart")} style={tabStyle(tab === "smart")}>🐋 {tr(lang, "Smart Money", "机构动向")}</button>
                 <button onClick={() => setTab("briefs")} style={tabStyle(tab === "briefs")}>Market Briefs</button>
                 <button onClick={() => setTab("news_rag")} style={tabStyle(tab === "news_rag")}>🔎 News Q&amp;A</button>
                 <button onClick={() => setTab("positions")} style={tabStyle(tab === "positions")}>Positions</button>
@@ -170,6 +172,8 @@ const Dashboard: React.FC = () => {
                     <QuantModelPanel />
                 ) : tab === "holdings" ? (
                     <Holdings />
+                ) : tab === "smart" ? (
+                    <SmartMoney />
                 ) : tab === "briefs" ? (
                     <Briefs />
                 ) : tab === "news_rag" ? (

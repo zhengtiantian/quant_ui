@@ -21,6 +21,9 @@ import HintScores from "../components/markets/HintScores";
 import FilingFlag from "../components/markets/FilingFlag";
 import AdvisorPanel from "../components/markets/AdvisorPanel";
 import { AnalystCell, AnalystsPanel } from "../components/markets/AnalystsPanel";
+import { InstitutionCell, InstitutionsPanel } from "../components/markets/InstitutionsPanel";
+import { fetchInstitutionSummary } from "../api/institutions";
+import type { InstitutionSummary } from "../api/institutions";
 import CatalystsPanel, { StockCatalystButton } from "../components/markets/CatalystsPanel";
 import LotManagerModal, { StockLotButton } from "../components/markets/LotManagerModal";
 import { ResearchDrawer, StockResearchButton } from "../components/markets/ResearchDrawer";
@@ -482,6 +485,15 @@ const Holdings: React.FC = () => {
   const [form, setForm] = React.useState<FormState | null>(null);
   const [chart, setChart] = React.useState<string | null>(null);
   const [analystOpen, setAnalystOpen] = React.useState<string | null>(null);   // the row whose analysts are expanded
+  const [instOpen, setInstOpen] = React.useState<string | null>(null);         // the row whose institutions are expanded
+  // Institutions per followed stock (quant_ai institutions.py): 13F funds, 5% stakes, insiders, short interest
+  const [inst, setInst] = React.useState<{ symbols: Record<string, InstitutionSummary>; at: number } | null>(null);
+  React.useEffect(() => {
+    const get = () => fetchInstitutionSummary().then((r) => setInst({ symbols: r.symbols, at: Date.now() })).catch(() => undefined);
+    void get();
+    const id = window.setInterval(() => { if (!document.hidden) void get(); }, 600000);
+    return () => window.clearInterval(id);
+  }, []);
   const [catalystModal, setCatalystModal] = React.useState<string | null>(null);
   const [lotModal, setLotModal] = React.useState<string | null>(null);
   const [researchTarget, setResearchTarget] = React.useState<string | null>(null);
@@ -712,7 +724,9 @@ const Holdings: React.FC = () => {
                   <th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th>
                   <th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far, or the latest session), the last month and the last year", "成交股数：日（今天截至目前，或最近一个交易日）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th>
                   <th style={{ ...th, ...right }}>Avg cost</th><th style={{ ...th, ...right }}>Value / shares</th><th style={{ ...th, ...right }}>Unrealised P&L</th>
-                  <th style={th}>Action</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={th}>{tr(pageLang, "Lots / swings", "批次 / 波段")}</th>
+                  <th style={th}>Action</th><th style={th}>Events</th><th style={th}>Analysts</th>
+                  <th style={th} title={tr(pageLang, "Tracked funds in the newest 13F (▲ added / ▼ trimmed), the newest insider buy, 5% stake or short-seller / activist headline, and short interest", "最新 13F 中持有的跟踪基金（▲加仓/▼减仓）、最新的高管买入、5% 持股或做空/激进投资者新闻，以及空头仓位")}>{tr(pageLang, "Institutions", "机构")}</th>
+                  <th style={th}>{tr(pageLang, "Lots / swings", "批次 / 波段")}</th>
                 </tr></thead>
                 <tbody>{s.holdings.map((h) => (
                   <React.Fragment key={h.symbol}>
@@ -748,12 +762,21 @@ const Holdings: React.FC = () => {
                                    onToggle={() => setAnalystOpen(analystOpen === h.symbol ? null : h.symbol)} />
                     </td>
                     <td style={cell} onClick={(e) => e.stopPropagation()}>
+                      <InstitutionCell s={inst?.symbols[h.symbol]} open={instOpen === h.symbol}
+                                       onToggle={() => setInstOpen(instOpen === h.symbol ? null : h.symbol)} />
+                    </td>
+                    <td style={cell} onClick={(e) => e.stopPropagation()}>
                       <StockLotButton holding={h} onOpen={setLotModal} />
                     </td>
                   </tr>
                   {analystOpen === h.symbol ? (
-                    <tr><td colSpan={11} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
+                    <tr><td colSpan={12} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
                       <AnalystsPanel symbol={h.symbol} price={h.quote?.price} refreshKey={s.analysts?.[h.symbol]?.fetched_at} />
+                    </td></tr>
+                  ) : null}
+                  {instOpen === h.symbol ? (
+                    <tr><td colSpan={12} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
+                      <InstitutionsPanel symbol={h.symbol} refreshKey={inst?.at} />
                     </td></tr>
                   ) : null}
                   </React.Fragment>
@@ -771,7 +794,7 @@ const Holdings: React.FC = () => {
         {s.watchlist.length ? (
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
-              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far, or the latest session), the last month and the last year", "成交股数：日（今天截至目前，或最近一个交易日）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
+              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far, or the latest session), the last month and the last year", "成交股数：日（今天截至目前，或最近一个交易日）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={th}>{tr(pageLang, "Institutions", "机构")}</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
               <tbody>{s.watchlist.map((w) => (
                 <React.Fragment key={w.symbol}>
                 <tr onClick={() => setChart(w.symbol)} style={{ cursor: "pointer" }} title="Click to see the chart">
@@ -789,6 +812,10 @@ const Holdings: React.FC = () => {
                     <AnalystCell s={s.analysts?.[w.symbol]} price={w.quote?.price} open={analystOpen === w.symbol}
                                  onToggle={() => setAnalystOpen(analystOpen === w.symbol ? null : w.symbol)} />
                   </td>
+                  <td style={cell} onClick={(e) => e.stopPropagation()}>
+                    <InstitutionCell s={inst?.symbols[w.symbol]} open={instOpen === w.symbol}
+                                     onToggle={() => setInstOpen(instOpen === w.symbol ? null : w.symbol)} />
+                  </td>
                   <td style={{ ...cell, ...right }} title={refTitle(w.quote)}>{usd(w.quote?.ref_price ?? w.quote?.prev_close)}</td>
                   <td style={{ ...cell, whiteSpace: "nowrap" }} onClick={(e) => e.stopPropagation()}>
                     <StockResearchButton symbol={w.symbol} onOpen={setResearchTarget} compact />{" "}
@@ -797,8 +824,13 @@ const Holdings: React.FC = () => {
                   </td>
                 </tr>
                 {analystOpen === w.symbol ? (
-                  <tr><td colSpan={9} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
+                  <tr><td colSpan={10} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
                     <AnalystsPanel symbol={w.symbol} price={w.quote?.price} refreshKey={s.analysts?.[w.symbol]?.fetched_at} />
+                  </td></tr>
+                ) : null}
+                {instOpen === w.symbol ? (
+                  <tr><td colSpan={10} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
+                    <InstitutionsPanel symbol={w.symbol} refreshKey={inst?.at} />
                   </td></tr>
                 ) : null}
                 </React.Fragment>
