@@ -11,8 +11,8 @@ const loadFolded = (): string[] => {
 
 const Row: React.FC<{ i: GlobalItem; bold: boolean }> = ({ i, bold }) => (
   <tr title={`${i.full_name || i.name} · ${i.symbol}${i.trade_time ? ` · last ${i.trade_time}` : ""}`}>
-    <td style={{ ...cell, padding: "3px 6px", fontWeight: bold ? 600 : 400 }}>{i.name}</td>
-    <td style={{ ...cell, ...right, padding: "3px 6px", fontWeight: bold ? 600 : 400 }}>
+    <td style={{ ...cell, padding: "3px 6px", fontWeight: bold ? 600 : 400, whiteSpace: "nowrap" }}>{i.name}</td>
+    <td style={{ ...cell, ...right, padding: "3px 6px", fontWeight: bold ? 600 : 400, whiteSpace: "nowrap" }}>
       {num(i.price)} <span style={{ fontSize: 11, color: "#99a0a8" }}>{i.currency || ""}</span>
     </td>
     <td style={{ ...cell, ...right, padding: "3px 6px", fontWeight: 600, color: color(i.change_pct) }}>
@@ -42,7 +42,8 @@ const GlobalMarkets: React.FC<{ g: GlobalState | undefined }> = ({ g }) => {
       {g.regions.map((r) => (
         <div key={r.name}>
           <div style={{ fontWeight: 700, margin: "10px 0 8px" }}>{r.name === "Asia" ? "🌏" : "🌍"} {r.name}</div>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(330px, 1fr))", gap: 12, alignItems: "start" }}>
+          {/* At most 4 cards per row (wide enough for names like "Samsung Electro-Mechanics" on one line); fewer on narrow screens */}
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(max(330px, calc((100% - 36px) / 4)), 1fr))", gap: 12, alignItems: "start" }}>
             {r.countries.map((c) => {
               const isFolded = folded.includes(c.code);
               return (
