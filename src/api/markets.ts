@@ -128,6 +128,12 @@ export interface Holding {
   ref_change?: number | null;
   ref_change_pct?: number | null;
   ref_pnl?: number | null;
+  // the week: from the after-hours end before this trading week (normally last Friday), on today's shares
+  week_ref_price?: number | null;
+  week_ref_date?: string | null;
+  week_change?: number | null;
+  week_change_pct?: number | null;
+  week_pnl?: number | null;
   weight?: number | null;
   buy_orders?: BuyOrderLot[];
   sell_orders?: SellOrderRecord[];

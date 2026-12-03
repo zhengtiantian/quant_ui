@@ -141,6 +141,10 @@ const refTitle = (q?: Holding["quote"]): string =>
   q?.ref_basis === "post_close" ? `vs after-hours close ${q.ref_date ?? ""} ${usd(q.ref_price)}`
     : q?.ref_basis === "prev_close" ? `vs prev close ${usd(q.ref_price)} (after-hours close not available)` : "";
 
+// Lines 3–4 of the Change column: the move since the after-hours end before this trading week (normally last Friday).
+const weekTitle = (h: Holding): string =>
+  h.week_ref_price ? `Week: vs after-hours close ${h.week_ref_date ?? ""} ${usd(h.week_ref_price)} (on today's shares)` : "";
+
 const PriceCell: React.FC<{ q: Holding["quote"] }> = ({ q }) => {
   const [lang] = useLang();
   if (q.price == null && q.pending) return <span style={muted}>⏳ Loading quote…</span>;
@@ -721,7 +725,9 @@ const Holdings: React.FC = () => {
             <div style={{ overflowX: "auto" }}>
               <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
                 <thead><tr>
-                  <th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th>
+                  <th style={th}>Stock</th><th style={th}>Price</th>
+                  <th style={th} title={tr(pageLang, "Lines 1–2: since the previous trading day's after-hours close (% and $). Lines 3–4: since last Friday's after-hours close (% and $)",
+                                           "第 1–2 行：对比上一交易日盘后收盘（百分比和美元）；第 3–4 行：对比上周五盘后收盘（百分比和美元）")}>{tr(pageLang, "Change", "涨跌")}</th>
                   <th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far, or the latest session), the last month and the last year", "成交股数：日（今天截至目前，或最近一个交易日）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th>
                   <th style={{ ...th, ...right }}>Avg cost</th><th style={{ ...th, ...right }}>Value / shares</th><th style={{ ...th, ...right }}>Unrealised P&L</th>
                   <th style={th}>Action</th><th style={th}>Events</th><th style={th}>Analysts</th>
@@ -733,8 +739,15 @@ const Holdings: React.FC = () => {
                   <tr onClick={() => setChart(h.symbol)} style={{ cursor: "pointer" }} title="Click to see the chart">
                     <td style={{ ...cell, whiteSpace: "nowrap" }} title={h.quote?.name || h.symbol}><b><i style={{ display: "inline-block", width: 8, height: 8, borderRadius: 4, background: colors[h.symbol], marginRight: 6 }} />{h.symbol}</b></td>
                     <td style={cell}><PriceCell q={h.quote || {}} /></td>
-                    <td style={{ ...cell, color: color(h.ref_change ?? h.day_change) }} title={refTitle(h.quote)}><b>{pct(h.ref_change_pct ?? h.day_change_pct ?? null) || "—"}</b>
-                      <span style={{ ...sub, color: color(h.ref_pnl ?? h.day_pnl) }}>{(h.ref_pnl ?? h.day_pnl) != null ? signed((h.ref_pnl ?? h.day_pnl)!) : ""}</span></td>
+                    <td style={{ ...cell, color: color(h.ref_change ?? h.day_change), whiteSpace: "nowrap" }}
+                        title={[refTitle(h.quote), weekTitle(h)].filter(Boolean).join("\n")}><b>{pct(h.ref_change_pct ?? h.day_change_pct ?? null) || "—"}</b>
+                      <span style={{ ...sub, color: color(h.ref_pnl ?? h.day_pnl) }}>{(h.ref_pnl ?? h.day_pnl) != null ? signed((h.ref_pnl ?? h.day_pnl)!) : ""}</span>
+                      {h.week_change_pct != null ? (
+                        <>
+                          <span style={{ ...sub, color: color(h.week_change), marginTop: 3 }}><Tag>{tr(pageLang, "Week", "本周")}</Tag><b>{pct(h.week_change_pct)}</b></span>
+                          <span style={{ ...sub, color: color(h.week_pnl) }}>{signed(h.week_pnl)}</span>
+                        </>
+                      ) : null}</td>
                     <VolumeCell q={h.quote} v={volume?.symbols?.[h.symbol]} />
                     <td style={{ ...cell, ...right, whiteSpace: "nowrap" }} title={`Cost ${usd(h.cost)}`}><Tag>Mine</Tag><b>{usd(h.avg_cost)}</b>
                       <span style={sub}><Tag>FIFO</Tag>{usd(h.fifo_avg_cost)}</span></td>
