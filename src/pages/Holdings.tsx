@@ -752,6 +752,7 @@ const Holdings: React.FC = () => {
                     <td style={{ ...cell, ...right, whiteSpace: "nowrap" }} title={`Cost ${usd(h.cost)}`}><Tag>Mine</Tag><b>{usd(h.avg_cost)}</b>
                       <span style={sub}><Tag>FIFO</Tag>{usd(h.fifo_avg_cost)}</span></td>
                     <td style={{ ...cell, ...right, whiteSpace: "nowrap" }} title={`${qty(h.quantity)} shares${h.weight != null ? ` · ${h.weight.toFixed(1)}% of the portfolio` : ""}`}><b>{usd(h.market_value)}</b>
+                      <span style={sub} title={tr(pageLang, "Total invested: average cost × shares", "总投入：均价 × 股数")}>{tr(pageLang, "Cost", "投入")} {usd(h.cost)}</span>
                       <span style={sub}>{h.quantity.toLocaleString("en-US", { maximumFractionDigits: 2 })} sh</span>
                       {h.weight != null ? <span style={sub}>{h.weight.toFixed(1)}% {tr(pageLang, "of total", "仓位")}</span> : null}</td>
                     <td style={{ ...cell, ...right, color: color(h.unrealized), whiteSpace: "nowrap" }}
