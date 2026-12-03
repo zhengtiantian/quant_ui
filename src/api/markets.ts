@@ -1117,23 +1117,64 @@ export interface NewsJudgment {
   symbol: string;
   at: string;                    // when the storylines fired and Claude judged them (UTC)
   direction: number;             // -2 strongly bearish .. 2 strongly bullish, over the next 1-20 trading days vs the market
+  confidence?: string;
+  novelty?: string;
+  engine?: string;
   label: Bilingual;              // "News: Bearish"
   detail: Bilingual;             // confidence · how much is priced in
   summary: Bilingual;
   chain: string[];               // Claude's steps from the facts to the effect (English)
+  chain_zh?: string[];           // Simplified Chinese causal chain
   watch: string[];               // next events that would change the judgment (English)
-  others: { symbol: string; direction: number; label: Bilingual; why: string }[];
+  watch_zh?: string[];           // Simplified Chinese watch points
+  others: { symbol: string; direction: number; label: Bilingual; why: string; why_zh?: string }[];
   sources: { title: string; url: string }[];
   storylines: { head: string; reason: Bilingual; n24: number }[];
   after?: { h: number; excess: number; right: boolean | null }[];   // excess return vs SPY since the call (trading days)
+}
+export interface NewsTrackHorizon {
+  calls: number;
+  right: number;
+  neutral?: number;
+  mean_called_excess: number | null;
+}
+export interface NewsTrack {
+  h1?: NewsTrackHorizon;
+  h5?: NewsTrackHorizon;
+  h20?: NewsTrackHorizon;
+  by_confidence?: Record<string, Record<string, NewsTrackHorizon>>;
+  by_novelty?: Record<string, Record<string, NewsTrackHorizon>>;
+  by_reason?: Record<string, Record<string, NewsTrackHorizon>>;
+  by_engine?: Record<string, Record<string, NewsTrackHorizon>>;
+  spillover?: Record<string, NewsTrackHorizon>;
+  text: Bilingual;
 }
 export interface NewsJudgmentReply {
   hints: Record<string, NewsJudgment>;
   labels: Record<string, Bilingual>;
   show_hours: number;
-  track?: { text: Bilingual };   // every scored live call: how many were right
+  track?: NewsTrack;             // every scored live call: overall + breakdowns
+}
+export interface NewsHistoryReply {
+  items: NewsJudgment[];
+  total: number;
+  labels: Record<string, Bilingual>;
 }
 export const fetchNewsJudgments = () => call<NewsJudgmentReply>("/portfolio/news-linkage");
+export const fetchNewsJudgmentHistory = (params?: {
+  symbol?: string;
+  limit?: number;
+  include_neutral?: boolean;
+  min_confidence?: string;
+}) => {
+  const qs = new URLSearchParams();
+  if (params?.symbol) qs.set("symbol", params.symbol);
+  if (params?.limit != null) qs.set("limit", String(params.limit));
+  if (params?.include_neutral === false) qs.set("include_neutral", "0");
+  if (params?.min_confidence) qs.set("min_confidence", params.min_confidence);
+  const tail = qs.toString();
+  return call<NewsHistoryReply>(`/portfolio/news-linkage/history${tail ? `?${tail}` : ""}`);
+};
 
 // ---- The case against adding (Q.17.1, quant_ai markets/devils_advocate.py): a hint before averaging down, never advice
 export interface DevilsAdvocateAnswer {

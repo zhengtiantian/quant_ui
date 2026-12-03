@@ -761,7 +761,7 @@ const Holdings: React.FC = () => {
                       <span style={{ ...sub, color: color(h.unrealized) }}>{pct(h.unrealized_pct)}</span></td>
                     <td style={cell} onClick={(e) => e.stopPropagation()}>
                       {actions[h.symbol] || !news?.hints[h.symbol] ? <ActionCell a={actions[h.symbol]} /> : null}
-                      <NewsHint j={news?.hints[h.symbol]} labels={news?.labels} track={news?.track?.text} />
+                      <NewsHint j={news?.hints[h.symbol]} labels={news?.labels} track={news?.track} />
                       <DevilsAdvocate symbol={h.symbol} item={advocate?.items[h.symbol]} labels={advocate?.labels} onAsk={askAdvocate} />
                       <FilingFlag f={filings?.items[h.symbol]} labels={filings?.labels} />
                       <div>
@@ -813,7 +813,7 @@ const Holdings: React.FC = () => {
                 <React.Fragment key={w.symbol}>
                 <tr onClick={() => setChart(w.symbol)} style={{ cursor: "pointer" }} title="Click to see the chart">
                   <td style={cell} title={`${w.quote?.name || w.symbol}${w.note ? ` · ${w.note}` : ""}`}><b>{w.symbol}</b>
-                    <NewsHint j={news?.hints[w.symbol]} labels={news?.labels} track={news?.track?.text} />
+                    <NewsHint j={news?.hints[w.symbol]} labels={news?.labels} track={news?.track} />
                     <FilingFlag f={filings?.items[w.symbol]} labels={filings?.labels} /></td>
                   <td style={cell}><PriceCell q={w.quote || {}} /></td>
                   <td style={{ ...cell, color: color(w.ref_change ?? w.day_change) }} title={refTitle(w.quote)}><b>{pct(w.ref_change_pct ?? w.day_change_pct ?? null) || "—"}</b>
