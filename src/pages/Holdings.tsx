@@ -31,7 +31,7 @@ import { PortfolioReviewDrawer } from "../components/markets/PortfolioReviewDraw
 import GlobalMarkets from "../components/markets/GlobalMarkets";
 import IndicesPanel from "../components/markets/IndicesPanel";
 import VolumeCell from "../components/markets/VolumeCell";
-import { useVolume } from "../components/markets/volume";
+import { dayVolume, useVolume } from "../components/markets/volume";
 import PriceChart from "../components/markets/PriceChart";
 import {
   DOWN, SESSION_COLOR, SESSION_LABEL, UP, cell, color, ghostButton, iconButton, muted, panel, panelHead, panelTitle,
@@ -728,7 +728,7 @@ const Holdings: React.FC = () => {
                   <th style={th}>Stock</th><th style={th}>Price</th>
                   <th style={th} title={tr(pageLang, "Lines 1–2: since the previous trading day's after-hours close (% and $). Lines 3–4: since last Friday's after-hours close (% and $)",
                                            "第 1–2 行：对比上一交易日盘后收盘（百分比和美元）；第 3–4 行：对比上周五盘后收盘（百分比和美元）")}>{tr(pageLang, "Change", "涨跌")}</th>
-                  <th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far, or the latest session), the last month and the last year", "成交股数：日（今天截至目前，或最近一个交易日）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th>
+                  <th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far from 04:00 ET pre-market through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（今天美东 04:00 盘前起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th>
                   <th style={{ ...th, ...right }}>Avg cost</th><th style={{ ...th, ...right }}>Value / shares</th><th style={{ ...th, ...right }}>Unrealised P&L</th>
                   <th style={th}>Action</th><th style={th}>Events</th><th style={th}>Analysts</th>
                   <th style={th} title={tr(pageLang, "Tracked funds in the newest 13F (▲ added / ▼ trimmed), the newest insider buy, 5% stake or short-seller / activist headline, and short interest", "最新 13F 中持有的跟踪基金（▲加仓/▼减仓）、最新的高管买入、5% 持股或做空/激进投资者新闻，以及空头仓位")}>{tr(pageLang, "Institutions", "机构")}</th>
@@ -748,7 +748,7 @@ const Holdings: React.FC = () => {
                           <span style={{ ...sub, color: color(h.week_pnl) }}>{signed(h.week_pnl)}</span>
                         </>
                       ) : null}</td>
-                    <VolumeCell q={h.quote} v={volume?.symbols?.[h.symbol]} />
+                    <VolumeCell d={dayVolume(volume, h.symbol)} v={volume?.symbols?.[h.symbol]} />
                     <td style={{ ...cell, ...right, whiteSpace: "nowrap" }} title={`Cost ${usd(h.cost)}`}><Tag>Mine</Tag><b>{usd(h.avg_cost)}</b>
                       <span style={sub}><Tag>FIFO</Tag>{usd(h.fifo_avg_cost)}</span></td>
                     <td style={{ ...cell, ...right, whiteSpace: "nowrap" }} title={`${qty(h.quantity)} shares${h.weight != null ? ` · ${h.weight.toFixed(1)}% of the portfolio` : ""}`}><b>{usd(h.market_value)}</b>
@@ -808,7 +808,7 @@ const Holdings: React.FC = () => {
         {s.watchlist.length ? (
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
-              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far, or the latest session), the last month and the last year", "成交股数：日（今天截至目前，或最近一个交易日）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={th}>{tr(pageLang, "Institutions", "机构")}</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
+              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far from 04:00 ET pre-market through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（今天美东 04:00 盘前起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={th}>{tr(pageLang, "Institutions", "机构")}</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
               <tbody>{s.watchlist.map((w) => (
                 <React.Fragment key={w.symbol}>
                 <tr onClick={() => setChart(w.symbol)} style={{ cursor: "pointer" }} title="Click to see the chart">
@@ -818,7 +818,7 @@ const Holdings: React.FC = () => {
                   <td style={cell}><PriceCell q={w.quote || {}} /></td>
                   <td style={{ ...cell, color: color(w.ref_change ?? w.day_change) }} title={refTitle(w.quote)}><b>{pct(w.ref_change_pct ?? w.day_change_pct ?? null) || "—"}</b>
                     <span style={{ ...sub, color: color(w.ref_change ?? w.day_change) }}>{(w.ref_change ?? w.day_change) != null ? signed((w.ref_change ?? w.day_change)!) : ""}</span></td>
-                  <VolumeCell q={w.quote} v={volume?.symbols?.[w.symbol]} />
+                  <VolumeCell d={dayVolume(volume, w.symbol)} v={volume?.symbols?.[w.symbol]} />
                   <td style={cell} onClick={(e) => e.stopPropagation()}>
                     <StockCatalystButton symbol={w.symbol} info={catalystMap[w.symbol]} lang={catalystLang} onOpen={setCatalystModal} />
                   </td>
