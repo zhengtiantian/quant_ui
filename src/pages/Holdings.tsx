@@ -598,7 +598,6 @@ const Holdings: React.FC = () => {
   const t = s.totals;
   const colors = Object.fromEntries(s.holdings.map((h, i) => [h.symbol, PALETTE[i % PALETTE.length]]));
   const cny = (v: number) => (s.usd_cny ? `≈ ¥${Math.round(v * s.usd_cny).toLocaleString()}` : "");
-  const realized = t.realized + t.dividends;
   const fetched = Math.max(0, ...s.holdings.map((h) => h.quote?.fetched_at || 0));
   const age = fetched ? Math.max(0, Math.round(s.server_time + (Date.now() - loadedAt) / 1000 - fetched)) : null;
   const nextIn = Math.max(0, Math.round((nextAt - Date.now()) / 1000));
@@ -691,10 +690,6 @@ const Holdings: React.FC = () => {
              sub={<><span style={{ color: color(t.ref_pnl ?? t.day_pnl) }}>{pct(t.ref_pnl != null ? t.ref_pnl_pct ?? null : t.day_pnl_pct)}</span>
                {" · "}{t.ref_basis === "post_close" ? "vs prev after-hours close" : t.ref_basis === "mixed" ? "vs prev after-hours close (some vs prev close)" : "vs prev close"}</>} />
         <CashKpi cash={s.cash ?? 0} onSaved={(st) => { apply(st); flash("Cash saved"); }} onError={(m) => flash(m, true)} />
-        {Math.abs(realized) > 1e-9 || Math.abs(t.fifo_realized) > 1e-9 ? (
-          <Kpi label="Realised + dividends" main={signed(realized)} tint={color(realized)}
-               sub={<>Sales {signed(t.realized)} · dividends {usd(t.dividends)}<br />FIFO sales <span style={{ color: color(t.fifo_realized) }}>{signed(t.fifo_realized)}</span></>} />
-        ) : null}
       </div>
 
       <MarketWeatherBanner portfolio={portfolioRisk} />
