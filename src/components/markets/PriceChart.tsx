@@ -135,7 +135,7 @@ const PriceChart: React.FC<{ candles: Candle[]; type: "line" | "candle"; prevClo
       {h ? (
         <div style={{ position: "absolute", top: 4, left: 8, fontSize: 12, background: "rgba(35,39,44,0.9)", padding: "2px 8px",
                       borderRadius: 6, border: "1px solid #434b56", fontVariantNumeric: "tabular-nums" }}>
-          {label(h.time, intraday)}{intraday && h.session && h.session !== "regular" ? ` · ${h.session === "pre" ? "pre-market" : "after hours"}` : ""}
+          {label(h.time, intraday)}{intraday && h.session && h.session !== "regular" ? ` · ${h.session === "pre" ? "pre-market" : h.session === "overnight" ? "overnight" : "after hours"}` : ""}
           {type === "line" ? ` · ${num(h.close)}` : ` · O ${num(h.open)} H ${num(h.high)} L ${num(h.low)} C ${num(h.close)}`}
           {` · ${tr(lang, "Vol", "量")} ${volumeText(h.volume)}`}
           {h.partial ? " · today so far" : ""}

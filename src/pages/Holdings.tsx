@@ -150,7 +150,7 @@ const PriceCell: React.FC<{ q: Holding["quote"] }> = ({ q }) => {
   if (q.price == null && q.pending) return <span style={muted}>⏳ Loading quote…</span>;
   if (q.price == null && /not found/i.test(q.error || "")) return <span style={{ color: DOWN }}>Symbol not found, check the spelling</span>;
   if (q.price == null) return <span style={{ color: DOWN }} title={q.error}>No quote</span>;
-  const ext = q.session === "pre" || q.session === "post";
+  const ext = q.session === "overnight" || q.session === "pre" || q.session === "post";
   const postClose = q.session === "closed" && q.price_basis === "post_close";
   const extMove = (ext || postClose) && q.regular_price && q.session_change_pct != null;
   // Up to three lines: the price with its session, the regular close, the extended-hours move. The rest is on hover.
@@ -337,7 +337,7 @@ const ChartModal: React.FC<{ symbol: string; state: PortfolioState; onClose: () 
           <b style={{ fontSize: 18 }}>{usd(q.price)}</b>
           {chg != null ? <span style={{ color: color(chg) }}>{signed(chg)} ({pct(chg / ref! * 100)})</span> : null}
           {q.session ? <span style={pill(SESSION_COLOR[q.session])}>{SESSION_LABEL[q.session]}</span> : null}
-          {q.regular_price && (q.session === "pre" || q.session === "post") ? <span style={muted}>Close {usd(q.regular_price)}</span> : null}
+          {q.regular_price && (q.session === "overnight" || q.session === "pre" || q.session === "post") ? <span style={muted}>Close {usd(q.regular_price)}</span> : null}
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
           {RANGES.map(([k, l]) => <button key={k} style={seg(k === range)} onClick={() => { setRange(k); store.set("pfChartRange", k); }}>{l}</button>)}
@@ -604,7 +604,7 @@ const Holdings: React.FC = () => {
   const nextText = s.refreshing ? "Updating quotes…"
     : s.refresh_seconds ? `${nextIn} s until refresh`
     : s.global?.refresh_seconds ? `US closed · global markets refresh in ${nextIn} s`
-    : `Market closed, no refresh; resumes at pre-market in ${Math.floor(nextIn / 3600)} h ${Math.round((nextIn % 3600) / 60)} m`;
+    : `Market closed, no refresh; resumes when the overnight session opens (21:00 ET) in ${Math.floor(nextIn / 3600)} h ${Math.round((nextIn % 3600) / 60)} m`;
   const txs = filter ? s.transactions.filter((x) => x.symbol === filter) : s.transactions;
 
   const editTx = (tx: Transaction | null, preset = "") => setForm(tx ? {
@@ -673,7 +673,7 @@ const Holdings: React.FC = () => {
         <span style={muted}>ET {s.us_time} · {s.refresh_seconds ? (s.watch_refresh_seconds && s.watch_refresh_seconds !== s.refresh_seconds
           ? `Holdings every ${s.refresh_seconds} s, watchlist every ${s.watch_refresh_seconds} s` : `Every ${s.refresh_seconds} s auto-refresh`) : "Closed"}
           {age != null ? ` · Quotes ${age < 60 ? `${age} s` : `${Math.round(age / 60)} min`} ago` : ""} · {nextText}</span>
-        <span style={{ ...muted, marginLeft: "auto" }}>Nasdaq quotes incl. pre-market (4:00–9:30 ET) and after hours (16:00–20:00 ET)</span>
+        <span style={{ ...muted, marginLeft: "auto" }}>Quotes incl. overnight (21:00–4:00 ET), pre-market (4:00–9:30) and after hours (16:00–20:00)</span>
         <button style={ghostButton} onClick={() => setReviewOpen(true)}>🛡️ {tr(pageLang, "Portfolio Review", "组合复核")}</button>
         <button style={ghostButton} onClick={() => { void load(true); flash("Refreshing quotes…"); }}>🔄 Refresh</button>
       </div>
@@ -723,7 +723,7 @@ const Holdings: React.FC = () => {
                   <th style={th}>Stock</th><th style={th}>Price</th>
                   <th style={th} title={tr(pageLang, "Lines 1–2: since the previous trading day's after-hours close (% and $). Lines 3–4: since last Friday's after-hours close (% and $)",
                                            "第 1–2 行：对比上一交易日盘后收盘（百分比和美元）；第 3–4 行：对比上周五盘后收盘（百分比和美元）")}>{tr(pageLang, "Change", "涨跌")}</th>
-                  <th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far from 04:00 ET pre-market through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（今天美东 04:00 盘前起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th>
+                  <th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (the trading day so far, from the overnight session at 21:00 ET the evening before through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（交易日从前一晚美东 21:00 夜盘起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th>
                   <th style={{ ...th, ...right }}>Avg cost</th><th style={{ ...th, ...right }}>Value / shares</th><th style={{ ...th, ...right }}>Unrealised P&L</th>
                   <th style={th}>Action</th><th style={th}>Events</th><th style={th}>Analysts</th>
                   <th style={th} title={tr(pageLang, "Tracked funds in the newest 13F (▲ added / ▼ trimmed), the newest insider buy, 5% stake or short-seller / activist headline, and short interest", "最新 13F 中持有的跟踪基金（▲加仓/▼减仓）、最新的高管买入、5% 持股或做空/激进投资者新闻，以及空头仓位")}>{tr(pageLang, "Institutions", "机构")}</th>
@@ -803,7 +803,7 @@ const Holdings: React.FC = () => {
         {s.watchlist.length ? (
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
-              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (today so far from 04:00 ET pre-market through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（今天美东 04:00 盘前起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={th}>{tr(pageLang, "Institutions", "机构")}</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
+              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (the trading day so far, from the overnight session at 21:00 ET the evening before through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（交易日从前一晚美东 21:00 夜盘起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={th}>{tr(pageLang, "Institutions", "机构")}</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
               <tbody>{s.watchlist.map((w) => (
                 <React.Fragment key={w.symbol}>
                 <tr onClick={() => setChart(w.symbol)} style={{ cursor: "pointer" }} title="Click to see the chart">

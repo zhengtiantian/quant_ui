@@ -30,10 +30,10 @@ export const shortName = (name?: string): string =>
   (name || "").replace(/ (Common Stock|Class [A-C] .*|Ordinary Shares.*)$/i, "");
 
 export const SESSION_LABEL: Record<string, string> = {
-  pre: "Pre-market", regular: "Open", post: "After hours", closed: "Closed",
+  overnight: "Overnight", pre: "Pre-market", regular: "Open", post: "After hours", closed: "Closed",
 };
 export const SESSION_COLOR: Record<string, string> = {
-  pre: "#e3b177", regular: "#84d6a3", post: "#a17edd", closed: "#99a0a8",
+  overnight: "#7fa6d9", pre: "#e3b177", regular: "#84d6a3", post: "#a17edd", closed: "#99a0a8",
 };
 
 export const panel: React.CSSProperties = {

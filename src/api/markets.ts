@@ -10,7 +10,7 @@ import { authHeaders, hostUrl } from "../auth";
 
 export const MARKETS_BASE = `${hostUrl(18000)}/api/markets`;
 
-export type Session = "pre" | "regular" | "post" | "closed";
+export type Session = "overnight" | "pre" | "regular" | "post" | "closed";
 export type Side = "buy" | "sell" | "dividend" | "fee";
 
 export interface Quote {
@@ -787,12 +787,13 @@ export interface LotAdviceResponse {
  *  month (21 sessions) and year (252), totals and average per session. A young listing has fewer sessions. */
 export interface VolumeWindow { total: number; avg: number; sessions: number; from: string }
 export interface VolumeStats { last_date: string; last_volume: number; month: VolumeWindow; year: VolumeWindow; stale?: boolean }
-/** Today's volume by session (quant_ai session_volume.py, 2026-12-04): from 0 at 04:00 ET through 20:00 ET. */
-export interface SessionVolume { pre: number | null; regular: number | null; post: number | null; total: number; at?: number }
+/** Today's volume by session (quant_ai session_volume.py, 2026-12-04): from 0 when the trading day opens (its overnight
+ *  session, 21:00 ET the evening before, since 2026-12-06) through 20:00 ET. */
+export interface SessionVolume { overnight?: number | null; pre: number | null; regular: number | null; post: number | null; total: number; at?: number }
 export interface TodayVolume {
   day: string | null;            // the trading day the stored figures are for
   trading_day: string;           // the trading day the clock is in
-  session: string;               // pre / regular / post / closed
+  session: string;               // overnight / pre / regular / post / closed
   at?: number | null;
   final: boolean;                // the after-20:00 pass has run for `day`
   symbols: Record<string, SessionVolume>;
