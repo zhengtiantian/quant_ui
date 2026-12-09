@@ -1,21 +1,19 @@
 import React from "react";
 import { useLang } from "../../lang";
 import {
-  deleteCatalystHistory,
+  dismissCatalyst,
   fetchCatalysts,
-  queryCatalysts,
   triggerCatalystsCollect,
+  undismissCatalyst,
 } from "../../api/markets";
 import type {
   CatalystEvent,
   CatalystLayer,
-  CatalystQueryRecord,
   CatalystsFeedResponse,
   Holding,
   PerStockCatalysts,
   WatchItem,
 } from "../../api/markets";
-import Markdown from "./Markdown";
 import {
   DOWN,
   UP,
@@ -131,7 +129,7 @@ export const StockCatalystButton: React.FC<{
   const nd = info?.next_direct;
   const dCnt = info?.direct_count ?? 0;
   const sCnt = info?.spillover_count ?? 0;
-  const urgent = Boolean(nd && nd.days_away <= 5);
+  const urgent = Boolean(nd && nd.days_away <= 5 && (nd.impact_level === "high" || nd.kind === "earnings"));
 
   let badgeLabel = lang === "zh" ? "🔭 未来事件" : "🔭 Events";
   let subHint = "";
@@ -204,13 +202,16 @@ const EventCard: React.FC<{
   lang: "zh" | "en";
   heldSet: Set<string>;
   onSwitchSymbol?: (sym: string) => void;
-}> = ({ ev, lang, heldSet, onSwitchSymbol }) => {
+  onDismiss?: (ev: CatalystEvent) => void;
+}> = ({ ev, lang, heldSet, onSwitchSymbol, onDismiss }) => {
+  const [showSources, setShowSources] = React.useState(false);
   const km = KIND_META[ev.kind] || KIND_META.corporate;
   const lm = LAYER_META[ev.layer] || LAYER_META.L1_calendar;
   const cd = fmtDaysAway(ev.days_away, lang);
   const title = (lang === "zh" ? ev.title_zh : ev.title_en) || ev.title_en || ev.title_zh;
   const detail = (lang === "zh" ? ev.detail_zh : ev.detail_en) || ev.detail_en || ev.detail_zh;
   const spilloverHeld = (ev.related_holdings || []).filter((s) => s !== ev.symbol);
+  const sources = ev.sources && ev.sources.length > 0 ? ev.sources : [];
 
   return (
     <div
@@ -258,22 +259,88 @@ const EventCard: React.FC<{
         {ev.estimated_payout_usd != null ? (
           <span style={pill(UP)}>+{usd(ev.estimated_payout_usd)}</span>
         ) : null}
-        {ev.source_url ? (
-          <a
-            href={ev.source_url}
-            target="_blank"
-            rel="noreferrer"
-            style={{ marginLeft: "auto", fontSize: 12, color: "#75bfe5", textDecoration: "none" }}
-            title={ev.source_title || ev.source_url}
+        {sources.length > 1 ? (
+          <button
+            type="button"
+            onClick={() => setShowSources((v) => !v)}
+            style={{
+              ...iconButton,
+              marginLeft: 0,
+              padding: "1px 7px",
+              fontSize: 11.5,
+              color: "#75bfe5",
+              borderColor: "#355568",
+            }}
+            title={lang === "zh" ? "点击展开/收起合并的多个来源" : "Toggle merged sources"}
           >
-            🔗 {ev.source_title ? ev.source_title.slice(0, 26) : lang === "zh" ? "查看来源" : "Source"} ↗
-          </a>
+            📚 {sources.length} {lang === "zh" ? "来源" : "sources"} {showSources ? "▴" : "▾"}
+          </button>
         ) : null}
+        <div style={{ marginLeft: "auto", display: "inline-flex", alignItems: "center", gap: 6 }}>
+          {ev.source_url ? (
+            <a
+              href={ev.source_url}
+              target="_blank"
+              rel="noreferrer"
+              style={{ fontSize: 12, color: "#75bfe5", textDecoration: "none" }}
+              title={ev.source_title || ev.source_url}
+            >
+              🔗 {ev.source_title ? ev.source_title.slice(0, 26) : lang === "zh" ? "查看来源" : "Source"} ↗
+            </a>
+          ) : null}
+          {onDismiss ? (
+            <button
+              type="button"
+              onClick={() => onDismiss(ev)}
+              title={lang === "zh" ? "忽略/隐藏此事件" : "Dismiss this event"}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "#7b8490",
+                cursor: "pointer",
+                padding: "0 4px",
+                fontSize: 12,
+                lineHeight: 1,
+              }}
+            >
+              ✕
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div style={{ fontSize: 14, fontWeight: 700, color: "#d6d9dc", lineHeight: 1.4 }}>{title}</div>
       {detail && detail !== title ? (
         <div style={{ fontSize: 13, color: "#aeb4ba", lineHeight: 1.5 }}>{detail}</div>
+      ) : null}
+
+      {showSources && sources.length > 1 ? (
+        <div
+          style={{
+            marginTop: 2,
+            padding: "6px 8px",
+            borderRadius: 6,
+            background: "#1c2024",
+            border: "1px solid #2f343b",
+            display: "flex",
+            flexDirection: "column",
+            gap: 4,
+            fontSize: 12,
+          }}
+        >
+          {sources.map((src, idx) => (
+            <div key={`${src.url || src.title}-${idx}`} style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <span style={{ color: "#99a0a8", fontSize: 11 }}>{src.layer}</span>
+              {src.url ? (
+                <a href={src.url} target="_blank" rel="noreferrer" style={{ color: "#75bfe5", textDecoration: "none" }}>
+                  {src.title || src.url} ↗
+                </a>
+              ) : (
+                <span style={{ color: "#cbcfd3" }}>{src.title}</span>
+              )}
+            </div>
+          ))}
+        </div>
       ) : null}
 
       {spilloverHeld.length > 0 && ev.symbol !== "MACRO" ? (
@@ -336,11 +403,6 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
 
-  const [askingMode, setAskingMode] = React.useState<"fast" | "web" | null>(null);
-  const [activeQuery, setActiveQuery] = React.useState<CatalystQueryRecord | null>(null);
-  const [recentQueries, setRecentQueries] = React.useState<CatalystQueryRecord[]>([]);
-  const [queryError, setQueryError] = React.useState<string | null>(null);
-
   const summaryCbRef = React.useRef(onSummaryMap);
   summaryCbRef.current = onSummaryMap;
 
@@ -353,7 +415,6 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
       try {
         const res = await fetchCatalysts({ scope: "all", days, force });
         setFeed(res);
-        setRecentQueries(res.recent_queries || []);
         setError(null);
         summaryCbRef.current?.(res.per_stock || {}, lang);
       } catch (e) {
@@ -401,14 +462,12 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
     };
   }, [modalTarget, onChangeModalTarget]);
 
-  // Reset active AI card when switching to a different stock so it stays relevant
+  // Reset modal search when switching to a different stock
   const prevTargetRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (modalTarget && modalTarget !== prevTargetRef.current) {
-      setQueryError(null);
       if (modalTarget !== "ALL") {
         setModalSearch("");
-        setActiveQuery(null);
       }
     }
     prevTargetRef.current = modalTarget;
@@ -428,41 +487,41 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
     }
   };
 
+  const handleDismiss = React.useCallback(
+    async (ev: CatalystEvent) => {
+      try {
+        await dismissCatalyst({
+          event_id: ev.id,
+          event_sig: ev.event_sig || "",
+          title: (lang === "zh" ? ev.title_zh : ev.title_en) || ev.title_en || ev.title_zh,
+        });
+        await loadFeed(false);
+      } catch (e) {
+        setError((e as Error).message);
+      }
+    },
+    [lang, loadFeed]
+  );
+
+  const handleUndismissAll = React.useCallback(async () => {
+    try {
+      await undismissCatalyst({ clear_all: true });
+      await loadFeed(false);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }, [loadFeed]);
+
   const activeStockSym = modalTarget && modalTarget !== "ALL" ? modalTarget : null;
   const activeStock: PerStockCatalysts | undefined = activeStockSym
     ? feed?.per_stock?.[activeStockSym]
     : undefined;
 
-  const handleAsk = async (mode: "fast" | "web", overrideQuestion?: string, targetSym?: string | null) => {
-    const q = (overrideQuestion ?? modalSearch).trim();
-    if (!q || askingMode) return;
-    if (overrideQuestion) setModalSearch(overrideQuestion);
-    setAskingMode(mode);
-    setQueryError(null);
-    const symToUse = targetSym !== undefined ? targetSym : activeStockSym;
-    try {
-      const r = await queryCatalysts({
-        question: q,
-        scope: symToUse ? "all" : scope,
-        days,
-        symbols: symToUse ? [symToUse] : undefined,
-        mode,
-        lang,
-      });
-      setActiveQuery(r.result);
-      setRecentQueries(r.recent_queries || []);
-    } catch (e) {
-      setQueryError((e as Error).message);
-    } finally {
-      setAskingMode(null);
-    }
-  };
-
-  const handleBarSubmit = (askAi: boolean) => {
+  const handleBarSubmit = () => {
     const q = barSearch.trim();
     const upper = q.toUpperCase();
-    // If user typed an exact symbol (e.g. "TSM" or "NVDA") and didn't click Ask AI, open that stock's modal directly!
-    if (!askAi && q && (heldSet.has(upper) || watchSet.has(upper))) {
+    // If user typed an exact symbol (e.g. "TSM" or "NVDA"), open that stock's modal directly!
+    if (q && (heldSet.has(upper) || watchSet.has(upper))) {
       setBarSearch("");
       onChangeModalTarget(upper);
       return;
@@ -471,27 +530,10 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
     if (q) {
       setModalSearch(q);
       setBarSearch("");
-      if (askAi) {
-        void handleAsk("fast", q, null);
-      }
     }
   };
 
-  const handleDeleteQuery = async (id?: number, clearAll = false) => {
-    try {
-      const r = await deleteCatalystHistory({ id, clear_all: clearAll });
-      setRecentQueries(r.recent_queries || []);
-      if (clearAll || (id != null && activeQuery?.id === id)) {
-        setActiveQuery(null);
-      }
-    } catch (e) {
-      setQueryError((e as Error).message);
-    }
-  };
-
-  // Smart keyword filtering inside modal (doesn't blank screen when typing a natural language question)
-  const qTrim = modalSearch.trim();
-  const qLower = qTrim.toLowerCase();
+  const qLower = modalSearch.trim().toLowerCase();
 
   const filtEvents = React.useCallback(
     (list: CatalystEvent[], kw: string) =>
@@ -561,31 +603,6 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
   const stockSpill = activeStock ? filtEvents(activeStock.spillover, stockKw) : [];
   const stockMacro = activeStock ? filtEvents(activeStock.macro, stockKw) : [];
 
-  const quickPrompts = activeStockSym
-    ? [
-        lang === "zh"
-          ? `未来 ${days} 天哪些事件最影响 ${activeStockSym}？预期与风险点是什么？`
-          : `What upcoming events matter most for ${activeStockSym} in the next ${days} days?`,
-        heldSet.has(activeStockSym)
-          ? lang === "zh"
-            ? `结合上下游财报与行业大会，分析我持仓的 ${activeStockSym} 近期催化与传导影响`
-            : `Analyze peer earnings & conference spillover into my held position ${activeStockSym}`
-          : lang === "zh"
-          ? `观察股 ${activeStockSym} 未来的催化剂会如何联动影响我的持仓？`
-          : `How will upcoming catalysts for watchlist stock ${activeStockSym} impact my holdings?`,
-      ]
-    : [
-        lang === "zh"
-          ? `未来 ${days} 天最影响我持仓的3个核心催化剂是什么？`
-          : `Top 3 catalysts for my holdings in the next ${days} days?`,
-        lang === "zh"
-          ? "Watchlist 财报与产品大会对 TSM / SKHY / INTC / STX 的供应链传导"
-          : "Watchlist earnings & conference spillover to TSM / SKHY / INTC / STX",
-        lang === "zh"
-          ? "近期美国宏观（大选/CPI/非农/FOMC）与半导体关税监管风险点"
-          : "Upcoming macro (Election/CPI/NFP/FOMC) & semiconductor tariff risks",
-      ];
-
   return (
     <>
       {/* Compact 1-Line Search & Modal Launcher Bar on My Holdings Page */}
@@ -616,13 +633,13 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              handleBarSubmit(true);
+              handleBarSubmit();
             }
           }}
           placeholder={
             lang === "zh"
-              ? "输入股票代码(如 TSM/NVDA)或问题，弹窗查看未来催化剂（也可直接点击每只股票旁的「🔭 事件」按钮）…"
-              : "Type symbol or question to open Catalysts Modal (or click '🔭 Events' on any stock row)…"
+              ? "输入股票代码(如 TSM/NVDA)或关键词，弹窗筛选未来事件…"
+              : "Type symbol or keyword to open Catalysts Modal…"
           }
           style={{
             flex: "1 1 260px",
@@ -636,7 +653,7 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
 
         <button
           type="button"
-          onClick={() => handleBarSubmit(true)}
+          onClick={() => handleBarSubmit()}
           style={{
             ...ghostButton,
             padding: "6px 12px",
@@ -648,21 +665,7 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
             fontSize: 12.5,
           }}
         >
-          ⚡ {lang === "zh" ? "AI 搜索问答" : "AI Query"}
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onChangeModalTarget("ALL")}
-          style={{
-            ...ghostButton,
-            padding: "6px 12px",
-            borderRadius: 8,
-            fontWeight: 700,
-            fontSize: 12.5,
-          }}
-        >
-          📅 {lang === "zh" ? "打开全部事件窗" : "All Events Modal"}
+          📅 {lang === "zh" ? "打开事件雷达" : "Open Radar"}
         </button>
       </div>
 
@@ -919,230 +922,45 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
 
             {/* SCROLLABLE MODAL BODY */}
             <div style={{ padding: "14px 18px", overflowY: "auto", flex: 1, display: "flex", flexDirection: "column", gap: 14 }}>
-              {/* Search & AI Query Box inside Modal */}
-              <div
-                style={{
-                  padding: "10px 12px",
-                  borderRadius: 10,
-                  background: "#213933",
-                  border: "1px solid #3d7a6e",
-                }}
-              >
-                <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
-                  <div style={{ position: "relative", flex: "1 1 280px", display: "flex", alignItems: "center" }}>
-                    <input
-                      value={modalSearch}
-                      onChange={(e) => setModalSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          void handleAsk("fast");
-                        }
-                      }}
-                      placeholder={
-                        activeStockSym
-                          ? lang === "zh"
-                            ? `🔍 筛选 ${activeStockSym} 事件，或提问（如：未来一个月什么事件最影响 ${activeStockSym}？）…`
-                            : `🔍 Filter ${activeStockSym} events or ask AI about ${activeStockSym}'s upcoming catalysts…`
-                          : lang === "zh"
-                          ? "🔍 输入关键词筛选下方时间轴，或输入问题回车让 AI 综合三层事件解答…"
-                          : "🔍 Type keyword to filter timeline, or ask AI across all 3 catalyst layers…"
-                      }
-                      style={{
-                        width: "100%",
-                        padding: "8px 28px 8px 10px",
-                        borderRadius: 8,
-                        border: "1px solid #515b67",
-                        fontSize: 13,
-                        background: "#23272c",
-                      }}
-                    />
-                    {modalSearch ? (
-                      <button
-                        type="button"
-                        onClick={() => setModalSearch("")}
-                        style={{
-                          position: "absolute",
-                          right: 4,
-                          background: "transparent",
-                          border: "none",
-                          color: "#99a0a8",
-                          cursor: "pointer",
-                          padding: "2px 6px",
-                        }}
-                      >
-                        ✕
-                      </button>
-                    ) : null}
-                  </div>
-
+              {/* Search Filter Box inside Modal */}
+              <div style={{ position: "relative", display: "flex", alignItems: "center" }}>
+                <input
+                  value={modalSearch}
+                  onChange={(e) => setModalSearch(e.target.value)}
+                  placeholder={
+                    activeStockSym
+                      ? lang === "zh"
+                        ? `🔍 筛选 ${activeStockSym} 事件…`
+                        : `🔍 Filter ${activeStockSym} events…`
+                      : lang === "zh"
+                      ? "🔍 输入关键词筛选下方三层时间轴…"
+                      : "🔍 Type keyword to filter 3-layer timeline…"
+                  }
+                  style={{
+                    width: "100%",
+                    padding: "8px 28px 8px 10px",
+                    borderRadius: 8,
+                    border: "1px solid #515b67",
+                    fontSize: 13,
+                    background: "#23272c",
+                  }}
+                />
+                {modalSearch ? (
                   <button
                     type="button"
-                    disabled={!qTrim || askingMode !== null}
-                    onClick={() => void handleAsk("fast")}
+                    onClick={() => setModalSearch("")}
                     style={{
-                      ...ghostButton,
-                      background: "#2f746f",
-                      color: "#e4e5e7",
-                      borderColor: "#3b918b",
-                      fontWeight: 700,
-                      borderRadius: 8,
-                      padding: "7px 12px",
-                      fontSize: 12.5,
-                      opacity: !qTrim || askingMode !== null ? 0.65 : 1,
+                      position: "absolute",
+                      right: 4,
+                      background: "transparent",
+                      border: "none",
+                      color: "#99a0a8",
+                      cursor: "pointer",
+                      padding: "2px 6px",
                     }}
                   >
-                    {askingMode === "fast"
-                      ? lang === "zh"
-                        ? "⏳ AI 分析中…"
-                        : "⏳ Analyzing…"
-                      : lang === "zh"
-                      ? "⚡ AI 快速分析"
-                      : "⚡ AI Fast Query"}
+                    ✕
                   </button>
-
-                  <button
-                    type="button"
-                    disabled={!qTrim || askingMode !== null}
-                    onClick={() => void handleAsk("web")}
-                    style={{
-                      ...ghostButton,
-                      background: "#23272c",
-                      color: "#e0987b",
-                      borderColor: "#88633c",
-                      fontWeight: 700,
-                      borderRadius: 8,
-                      padding: "7px 12px",
-                      fontSize: 12.5,
-                      opacity: !qTrim || askingMode !== null ? 0.65 : 1,
-                    }}
-                  >
-                    {askingMode === "web"
-                      ? lang === "zh"
-                        ? "🌐 联网深挖中…"
-                        : "🌐 Searching…"
-                      : lang === "zh"
-                      ? "🌐 联网深挖"
-                      : "🌐 Deep Web"}
-                  </button>
-                </div>
-
-                {/* Preset 1-click questions */}
-                <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 7, alignItems: "center" }}>
-                  <span style={{ fontSize: 11.5, color: "#aeb4ba", fontWeight: 600 }}>
-                    {lang === "zh" ? "一键提问:" : "Quick ask:"}
-                  </span>
-                  {quickPrompts.map((pText, i) => (
-                    <button
-                      key={i}
-                      type="button"
-                      disabled={askingMode !== null}
-                      onClick={() => void handleAsk("fast", pText)}
-                      style={{
-                        background: "#23272c",
-                        border: "1px solid #4b545f",
-                        borderRadius: 999,
-                        padding: "2px 9px",
-                        fontSize: 11.5,
-                        color: "#bbc0c5",
-                        cursor: "pointer",
-                      }}
-                    >
-                      {pText}
-                    </button>
-                  ))}
-                </div>
-
-                {/* Recent Query History */}
-                {recentQueries.length > 0 ? (
-                  <div style={{ display: "flex", gap: 5, flexWrap: "wrap", marginTop: 6, alignItems: "center" }}>
-                    <span style={{ fontSize: 11, color: "#99a0a8" }}>
-                      {lang === "zh" ? "历史记录:" : "History:"}
-                    </span>
-                    {recentQueries.slice(0, 5).map((rq) => {
-                      const isSel = activeQuery?.id === rq.id;
-                      return (
-                        <span
-                          key={rq.id}
-                          style={{
-                            display: "inline-flex",
-                            alignItems: "center",
-                            gap: 3,
-                            background: isSel ? "#274942" : "#23272c",
-                            border: `1px solid ${isSel ? "#7fdbd1" : "#2f343b"}`,
-                            borderRadius: 999,
-                            padding: "1px 8px",
-                            fontSize: 11,
-                          }}
-                        >
-                          <span
-                            onClick={() => setActiveQuery(isSel ? null : rq)}
-                            style={{ cursor: "pointer", color: "#d6d9dc" }}
-                            title={rq.question}
-                          >
-                            {rq.question.length > 20 ? `${rq.question.slice(0, 20)}…` : rq.question}
-                          </span>
-                          <span
-                            onClick={() => void handleDeleteQuery(rq.id)}
-                            style={{ cursor: "pointer", color: "#7a838e" }}
-                          >
-                            ×
-                          </span>
-                        </span>
-                      );
-                    })}
-                  </div>
-                ) : null}
-
-                {queryError ? (
-                  <div style={{ color: DOWN, fontSize: 12.5, marginTop: 6 }}>⚠️ {queryError}</div>
-                ) : null}
-
-                {activeQuery ? (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      padding: "10px 12px",
-                      borderRadius: 8,
-                      background: "#23272c",
-                      border: "1px solid #4b545f",
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, marginBottom: 4 }}>
-                      <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
-                        <b>🤖 {activeQuery.question}</b>
-                        <span style={pill("#81dad3")}>{activeQuery.model || activeQuery.mode}</span>
-                        <span style={muted}>{activeQuery.elapsed_s}s</span>
-                      </div>
-                      <button type="button" style={iconButton} onClick={() => setActiveQuery(null)}>
-                        ✕
-                      </button>
-                    </div>
-                    <Markdown text={activeQuery.answer} />
-                    {activeQuery.sources && activeQuery.sources.length > 0 ? (
-                      <div style={{ marginTop: 8, paddingTop: 6, borderTop: "1px solid #3e4752", display: "flex", gap: 5, flexWrap: "wrap" }}>
-                        {activeQuery.sources.map((src, idx) => (
-                          <a
-                            key={idx}
-                            href={src.url}
-                            target="_blank"
-                            rel="noreferrer"
-                            style={{
-                              fontSize: 11,
-                              color: "#75bfe5",
-                              background: "#1d2f3b",
-                              border: "1px solid #335c71",
-                              borderRadius: 6,
-                              padding: "2px 6px",
-                              textDecoration: "none",
-                            }}
-                          >
-                            [{src.id ?? idx + 1}] {src.title.length > 42 ? `${src.title.slice(0, 42)}…` : src.title} ↗
-                          </a>
-                        ))}
-                      </div>
-                    ) : null}
-                  </div>
                 ) : null}
               </div>
 
@@ -1174,6 +992,7 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
                               lang={lang}
                               heldSet={heldSet}
                               onSwitchSymbol={(sym) => onChangeModalTarget(sym)}
+                              onDismiss={handleDismiss}
                             />
                           ))}
                         </div>
@@ -1209,6 +1028,7 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
                               lang={lang}
                               heldSet={heldSet}
                               onSwitchSymbol={(sym) => onChangeModalTarget(sym)}
+                              onDismiss={handleDismiss}
                             />
                           ))}
                         </div>
@@ -1233,6 +1053,7 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
                               lang={lang}
                               heldSet={heldSet}
                               onSwitchSymbol={(sym) => onChangeModalTarget(sym)}
+                              onDismiss={handleDismiss}
                             />
                           ))}
                         </div>
@@ -1312,23 +1133,45 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
                                   ) : null}{" "}
                                   {ev.estimated_payout_usd != null ? (
                                     <span style={pill(UP)}>+{usd(ev.estimated_payout_usd)}</span>
+                                  ) : null}{" "}
+                                  {(ev.sources?.length ?? 0) > 1 ? (
+                                    <span style={pill("#75bfe5")} title={(ev.sources || []).map((s) => s.title).join(" | ")}>
+                                      📚 {ev.sources!.length}
+                                    </span>
                                   ) : null}
                                 </div>
                                 {detail && detail !== title ? <span style={sub}>{detail}</span> : null}
                               </td>
                               <td style={{ ...cell, whiteSpace: "nowrap" }}>
-                                {ev.source_url ? (
-                                  <a
-                                    href={ev.source_url}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    style={{ color: "#75bfe5", fontSize: 12, textDecoration: "none" }}
+                                <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                  {ev.source_url ? (
+                                    <a
+                                      href={ev.source_url}
+                                      target="_blank"
+                                      rel="noreferrer"
+                                      style={{ color: "#75bfe5", fontSize: 12, textDecoration: "none" }}
+                                    >
+                                      {ev.source_title ? ev.source_title.slice(0, 20) : "Link"} ↗
+                                    </a>
+                                  ) : (
+                                    <span style={muted}>{ev.source_title || "—"}</span>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleDismiss(ev)}
+                                    title={lang === "zh" ? "忽略/隐藏此事件" : "Dismiss this event"}
+                                    style={{
+                                      background: "transparent",
+                                      border: "none",
+                                      color: "#7b8490",
+                                      cursor: "pointer",
+                                      padding: "0 4px",
+                                      fontSize: 12,
+                                    }}
                                   >
-                                    {ev.source_title ? ev.source_title.slice(0, 20) : "Link"} ↗
-                                  </a>
-                                ) : (
-                                  <span style={muted}>{ev.source_title || "—"}</span>
-                                )}
+                                    ✕
+                                  </button>
+                                </div>
                               </td>
                             </tr>
                           );
@@ -1392,6 +1235,23 @@ const CatalystsPanel: React.FC<CatalystsControllerProps> = ({
                 >
                   🔄 {lang === "zh" ? "刷新日历" : "Refresh"}
                 </button>
+                {(feed?.summary.dismissed_count ?? 0) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleUndismissAll()}
+                    style={{ ...iconButton, marginLeft: 0, fontSize: 11.5, color: "#99a0a8" }}
+                    title={lang === "zh" ? "恢复所有已忽略的事件" : "Restore all dismissed events"}
+                  >
+                    ↩ {lang === "zh" ? `已忽略 ${feed?.summary.dismissed_count} 条 · 恢复` : `${feed?.summary.dismissed_count} dismissed · Restore`}
+                  </button>
+                ) : null}
+                {days > 35 && feed?.summary.calendar_coverage_days ? (
+                  <span style={{ ...muted, fontSize: 11 }}>
+                    {lang === "zh"
+                      ? `经济/拆股日历覆盖前 ${feed.summary.calendar_coverage_days} 个交易日`
+                      : `Econ/splits cover next ${feed.summary.calendar_coverage_days} trading days`}
+                  </span>
+                ) : null}
               </div>
 
               <button

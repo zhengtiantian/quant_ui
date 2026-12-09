@@ -3,39 +3,43 @@ import { tr, useLang } from "../lang";
 import {
   addWatch,
   deleteTransaction,
-  fetchChart,
+  downloadTransactionsCsv,
   fetchDailyAction,
   fetchDevilsAdvocate,
-  fetchFilingChanges,
   fetchNewsJudgments,
   fetchPortfolio,
   removeWatch,
   requestDevilsAdvocate,
   saveTransaction,
   setCash,
+  triggerBackupNow,
 } from "../api/markets";
-import type { ChartData, DailyAction, DailyActionPortfolio, DevilsAdvocateReply, FilingChangesReply, WeekReports, Holding, NewsJudgmentReply, PerStockCatalysts, PortfolioState, Side, Transaction, WatchItem } from "../api/markets";
+import type { DailyAction, DailyActionPortfolio, DevilsAdvocateReply, WeekReports, NewsJudgmentReply, PerStockCatalysts, PortfolioState, Side, Transaction } from "../api/markets";
 import NewsHint from "../components/markets/NewsHint";
 import DevilsAdvocate from "../components/markets/DevilsAdvocate";
 import HintScores from "../components/markets/HintScores";
-import FilingFlag from "../components/markets/FilingFlag";
-import AdvisorPanel from "../components/markets/AdvisorPanel";
+import { ActionCell } from "../components/markets/ActionCell";
+import { PriceCell, Tag, refTitle, weekTitle } from "../components/markets/PriceCell";
+import { PriceChartModal } from "../components/markets/PriceChartModal";
+import { MarketWeatherBanner } from "../components/markets/MarketWeatherBanner";
 import { AnalystCell, AnalystsPanel } from "../components/markets/AnalystsPanel";
 import { InstitutionCell, InstitutionsPanel } from "../components/markets/InstitutionsPanel";
 import { fetchInstitutionSummary } from "../api/institutions";
 import type { InstitutionSummary } from "../api/institutions";
 import CatalystsPanel, { StockCatalystButton } from "../components/markets/CatalystsPanel";
 import LotManagerModal, { StockLotButton } from "../components/markets/LotManagerModal";
+import CgtReportModal from "../components/markets/CgtReportModal";
+import RevolutImportModal from "../components/markets/RevolutImportModal";
+import RiskSettingsModal from "../components/markets/RiskSettingsModal";
 import { ResearchDrawer, StockResearchButton } from "../components/markets/ResearchDrawer";
 import { PortfolioReviewDrawer } from "../components/markets/PortfolioReviewDrawer";
 import GlobalMarkets from "../components/markets/GlobalMarkets";
 import IndicesPanel from "../components/markets/IndicesPanel";
 import VolumeCell from "../components/markets/VolumeCell";
 import { dayVolume, useVolume } from "../components/markets/volume";
-import PriceChart from "../components/markets/PriceChart";
 import {
   DOWN, SESSION_COLOR, SESSION_LABEL, UP, cell, color, ghostButton, iconButton, muted, panel, panelHead, panelTitle,
-  pct, pill, qty, right, shortName, signed, sub, th, usd,
+  pct, pill, qty, right, signed, sub, th, usd,
 } from "../components/markets/format";
 
 /**
@@ -50,69 +54,10 @@ import {
  */
 
 const PALETTE = ["#79cde2", "#b07fdc", "#e3b177", "#78e3c2", "#d78484", "#7e9cdd", "#d685a9", "#b6de7d", "#e19d7a", "#7eddd5"];
-const RANGES: [string, string][] = [["1d", "1D (5 min)"], ["1m", "1M"], ["3m", "3M"], ["6m", "6M"], ["1y", "1Y"], ["5y", "5Y"]];
-const TX_COLOR: Record<string, string> = { buy: "#84d6a3", sell: "#d88383", dividend: "#79cde2", fee: "#99a0a8" };
-
-// Today's action (Q.13): one pill per holding; the orders under it; why, on click.
-const ACTION_STYLE: Record<string, [string, string]> = {
-  hold: ["Hold", "#99a0a8"], trim: ["Trim", "#e3b177"], add: ["Add", "#84d6a3"], earnings: ["Earnings", "#a17edd"], watch: ["Watch", "#99a0a8"],
-};
+const TX_COLOR: Record<string, string> = { buy: "#84d6a3", sell: "#d88383", dividend: "#79cde2", fee: "#99a0a8", split: "#b59bf0" };
 const store = {
   get: (k: string, d: string) => { try { return localStorage.getItem(k) || d; } catch { return d; } },
   set: (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* per-viewer convenience only */ } },
-};
-
-// The language is the dashboard's (lang.tsx: English unless switched), so one switch sets every panel.
-// All text comes from the server in both languages; key lines show first, the rest under "More".
-const ActionCell: React.FC<{ a?: DailyAction }> = ({ a }) => {
-  const [open, setOpen] = React.useState(false);
-  const [more, setMore] = React.useState(false);
-  const [lang, setLang] = useLang();
-  if (!a) return <span style={muted}>—</span>;
-  const [enLabel, c] = ACTION_STYLE[a.action] || [a.action, "#99a0a8"];
-  const t = (b: { en: string; zh: string } | undefined, fallback: string) => (b ? b[lang] : fallback);
-  const label = t(a.action_label, enLabel);
-  const notes: { en: string; zh: string; key: boolean; section?: string }[] = a.notes ?? a.reasons.map((r) => ({ en: r, zh: r, key: true }));
-  const shown = notes.filter((n) => more || n.key);
-  const blocks = lang === "zh" && a.blocks_zh ? a.blocks_zh : a.blocks;
-  const choose = (l: "zh" | "en") => setLang(l);
-  return (
-    <div style={{ minWidth: open ? 150 : undefined }}>
-      <button type="button" onClick={() => setOpen(!open)} title="Show why"
-              style={{ ...pill(c), cursor: "pointer", background: "transparent" }}>{label} {open ? "▴" : "▾"}</button>
-      {a.orders.map((o, i) => (
-        <span key={i} style={sub}>{o.text ? o.text[lang] : <>{o.side === "sell" ? "Sell" : "Buy"} {o.shares} @ {usd(o.limit)}
-          {o.hit_pct != null ? <span style={muted}> · reached {o.hit_pct}% of the time</span> : null}</>}</span>
-      ))}
-      {open ? (
-        <div style={{ ...muted, marginTop: 4, maxWidth: 360, whiteSpace: "normal", lineHeight: 1.45 }}>
-          <div style={{ display: "flex", gap: 4, marginBottom: 4 }}>
-            {(["en", "zh"] as const).map((l) => (
-              <button key={l} type="button" onClick={() => choose(l)}
-                      style={{ ...pill(lang === l ? "#81dad3" : "#6b7178"), cursor: "pointer", background: "transparent", fontSize: 11 }}>
-                {l === "zh" ? "中文" : "EN"}</button>
-            ))}
-          </div>
-          <div style={{ color: "#bbc0c5" }}><b>{lang === "zh" && a.headline_zh ? a.headline_zh : a.headline}</b></div>
-          {shown.map((n, i) => (
-            <React.Fragment key={i}>
-              {n.section && n.section !== shown[i - 1]?.section && a.labels?.[n.section] ? (
-                <div style={{ color: "#81dad3", marginTop: i ? 6 : 2, fontSize: 12 }}>{a.labels[n.section][lang]}</div>
-              ) : null}
-              <div style={n.key ? undefined : { opacity: 0.8 }}>• {n[lang]}</div>
-            </React.Fragment>
-          ))}
-          {more && blocks?.length ? <div style={{ marginTop: 4 }}>{t(a.labels?.blocked, "Buying is blocked")}: {blocks.join(lang === "zh" ? "；" : "; ")}</div> : null}
-          {more ? <div style={{ marginTop: 4 }}>{t(a.labels?.basis, "Basis")}: {lang === "zh" && a.evidence_zh ? a.evidence_zh : a.evidence}</div> : null}
-          {notes.some((n) => !n.key) || blocks?.length ? (
-            <button type="button" onClick={() => setMore(!more)}
-                    style={{ marginTop: 4, background: "transparent", border: 0, padding: 0, color: "#81dad3", cursor: "pointer", fontSize: 12 }}>
-              {more ? `${t(a.labels?.less, "Less")} ▴` : `${t(a.labels?.more, "More")} ▾`}</button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
 };
 
 const newRequestId = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
@@ -131,53 +76,7 @@ const Kpi: React.FC<{ label: string; main: React.ReactNode; sub?: React.ReactNod
   </div>
 );
 
-
-const Tag: React.FC<{ children: React.ReactNode }> = ({ children }) => (
-  <span style={{ fontSize: 10.5, color: "#aeb4ba", background: "#272e34", borderRadius: 4, padding: "0 4px", marginRight: 4 }}>{children}</span>
-);
-
-// Tooltip for the Today column: which price the move is measured from.
-const refTitle = (q?: Holding["quote"]): string =>
-  q?.ref_basis === "post_close" ? `vs after-hours close ${q.ref_date ?? ""} ${usd(q.ref_price)}`
-    : q?.ref_basis === "prev_close" ? `vs prev close ${usd(q.ref_price)} (after-hours close not available)` : "";
-
-// Lines 3–4 of the Change column: the move since the after-hours end before this trading week (normally last Friday).
-const weekTitle = (h: Holding): string =>
-  h.week_ref_price ? `Week: vs after-hours close ${h.week_ref_date ?? ""} ${usd(h.week_ref_price)} (on today's shares)` : "";
-
-const PriceCell: React.FC<{ q: Holding["quote"] }> = ({ q }) => {
-  const [lang] = useLang();
-  if (q.price == null && q.pending) return <span style={muted}>⏳ Loading quote…</span>;
-  if (q.price == null && /not found/i.test(q.error || "")) return <span style={{ color: DOWN }}>Symbol not found, check the spelling</span>;
-  if (q.price == null) return <span style={{ color: DOWN }} title={q.error}>No quote</span>;
-  const ext = q.session === "overnight" || q.session === "pre" || q.session === "post";
-  const postClose = q.session === "closed" && q.price_basis === "post_close";
-  const extMove = (ext || postClose) && q.regular_price && q.session_change_pct != null;
-  // Up to three lines: the price with its session, the regular close, the extended-hours move. The rest is on hover.
-  const details = [
-    (ext || postClose) && q.regular_price ? `Close ${usd(q.regular_price)}` : "",
-    extMove ? `${postClose ? "After hours" : SESSION_LABEL[q.session!]} ${pct(q.session_change_pct!)}` : "",
-    q.ref_basis === "post_close" && q.ref_price
-      ? `Prev after-hours close ${usd(q.ref_price)} (${q.ref_date ?? ""}, last trade by 19:59 ET)` : "",
-    q.source === "cnbc" && q.session === "regular" ? "Nasdaq did not answer; quote from CNBC" : "",
-  ].filter(Boolean).join("\n");
-  return (
-    <div style={{ whiteSpace: "nowrap" }} title={details || undefined}>
-      <b>{usd(q.price)}</b>{" "}
-      {q.session ? <span style={{ ...pill(SESSION_COLOR[q.session] || "#99a0a8"), fontSize: 10.5, padding: "0 6px" }}>{SESSION_LABEL[q.session] || q.session}</span> : null}
-      {q.stale ? <span style={{ ...pill("#dd7e95"), fontSize: 10.5, padding: "0 6px", marginLeft: 4 }}>Stale</span> : null}
-      {q.source === "cnbc" && q.session === "regular" ? <span style={{ ...pill("#99a0a8"), fontSize: 10.5, padding: "0 6px", marginLeft: 4 }}>CNBC</span> : null}
-      {extMove ? (
-        <>
-          <span style={sub}>{tr(lang, "Close", "收盘")} {usd(q.regular_price)}</span>
-          <span style={sub}>{postClose ? tr(lang, "AH", "盘后") : SESSION_LABEL[q.session!]} <span style={{ color: color(q.session_change) }}>{pct(q.session_change_pct!)}</span></span>
-        </>
-      ) : null}
-    </div>
-  );
-};
-
-// Cash available to invest, entered by hand: the holdings advisor sizes its buy ideas with it.
+// Cash available to invest, entered by hand: used for risk-budget and exposure caps.
 const CashKpi: React.FC<{ cash: number; onSaved: (s: PortfolioState) => void; onError: (m: string) => void }> = ({ cash, onSaved, onError }) => {
   const [editing, setEditing] = React.useState(false);
   const [value, setValue] = React.useState(String(cash));
@@ -196,15 +95,15 @@ const CashKpi: React.FC<{ cash: number; onSaved: (s: PortfolioState) => void; on
              <button style={{ ...ghostButton, padding: "3px 10px" }} onClick={() => void save()}>Save</button>
            </span>
          ) : <>{usd(cash)} <button style={iconButton} title="Edit" onClick={() => { setValue(String(cash)); setEditing(true); }}>✎</button></>}
-         sub="Entered by hand · used by the advisor to size buys" />
+         sub="Entered by hand · used for risk caps" />
   );
 };
 
 // ------------------------------------------------------------------ the trade form
 
 interface FormState {
-  id?: number; trade_date: string; symbol: string; side: Side; price: string; quantity: string; amount: string;
-  fee: string; note: string; entry_mode: "quantity" | "amount";
+  id?: number; trade_date: string; trade_time: string; symbol: string; side: Side; price: string; quantity: string; amount: string;
+  fee: string; fx_rate_eur: string; note: string; entry_mode: "quantity" | "amount"; sync_cash: boolean;
 }
 
 const TradeModal: React.FC<{
@@ -216,13 +115,14 @@ const TradeModal: React.FC<{
   const requestId = React.useRef(newRequestId());      // one id per form instance: a double submit stores one row
   const set = (k: keyof FormState, v: string | boolean) => setF((p) => ({ ...p, [k]: v }));
   const trade = f.side === "buy" || f.side === "sell";
+  const isSplit = f.side === "split";
   const byAmount = trade && f.entry_mode === "amount";
   const price = parseFloat(f.price);
   const shares = byAmount ? parseFloat(f.amount) / price : parseFloat(f.quantity);
   const held = state.holdings.find((h) => h.symbol === f.symbol.trim().toUpperCase());
   let preview: React.ReactNode = null;
   if (trade && price > 0 && shares > 0) {
-    const profit = f.side === "sell" && held ? shares * (price - held.avg_cost) - (parseFloat(f.fee) || 0) : null;
+    const profit = f.id == null && f.side === "sell" && held ? shares * (price - held.avg_cost) - (parseFloat(f.fee) || 0) : null;
     preview = (
       <>
         {byAmount ? `≈ ${qty(shares)} shares` : `Total ${usd(shares * price)}`}
@@ -238,10 +138,13 @@ const TradeModal: React.FC<{
     setError(null);
     try {
       if (trade) store.set("pfEntryMode", f.entry_mode);
+      if (f.id == null && !isSplit) store.set("pfSyncCash", f.sync_cash ? "1" : "0");
       const r = await saveTransaction({
         id: f.id ? String(f.id) : "", request_id: f.id ? "" : requestId.current, trade_date: f.trade_date,
+        trade_time: f.trade_time.trim() || undefined,
         symbol: f.symbol, side: f.side, price: f.price, quantity: f.quantity, amount: f.amount, entry_mode: f.entry_mode,
-        fee: f.fee, note: f.note,
+        fee: isSplit ? "0" : f.fee, fx_rate_eur: f.fx_rate_eur.trim() || undefined, note: f.note,
+        sync_cash: isSplit ? false : f.sync_cash,
       });
       onSaved(r.state, "Saved");
     } catch (err) {
@@ -255,17 +158,20 @@ const TradeModal: React.FC<{
   return (
     <div onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
          style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "grid", placeItems: "center", zIndex: 50 }}>
-      <form onSubmit={submit} style={{ ...panel, width: "min(440px, 92vw)", maxHeight: "92vh", overflow: "auto", marginBottom: 0 }}>
+      <form onSubmit={submit} style={{ ...panel, width: "min(460px, 94vw)", maxHeight: "92vh", overflow: "auto", marginBottom: 0 }}>
         <div style={{ ...panelHead }}><div style={panelTitle}>{f.id ? "Edit trade" : "Add a trade"}</div>
           <button type="button" style={iconButton} onClick={onClose}>✕</button></div>
-        <label style={field}>Date<input style={input} type="date" required value={f.trade_date} onChange={(e) => set("trade_date", e.target.value)} /></label>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+          <label style={field}>Date<input style={input} type="date" required value={f.trade_date} onChange={(e) => set("trade_date", e.target.value)} /></label>
+          <label style={field}>Time (optional)<input style={input} type="time" value={f.trade_time} onChange={(e) => set("trade_time", e.target.value)} /></label>
+        </div>
         <label style={field}>Symbol<input style={{ ...input, textTransform: "uppercase" }} required placeholder="e.g. NVDA, VOO"
                                           value={f.symbol} onChange={(e) => set("symbol", e.target.value)} /></label>
         <label style={field}>Type
           <select style={input} value={f.side} onChange={(e) => set("side", e.target.value)}>
             {(Object.entries(state.tx_types) as [Side, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
           </select></label>
-        <label style={field}>{trade ? "Price (USD / share)" : "Amount (USD)"}
+        <label style={field}>{isSplit ? "Split ratio (e.g. 10 = 10:1, 0.1 = 1:10)" : trade ? "Price (USD / share)" : "Amount (USD)"}
           <input style={input} type="number" step="any" min="0" required value={f.price} onChange={(e) => set("price", e.target.value)} /></label>
         {trade ? (
           <div style={{ ...field, flexDirection: "row", gap: 14, alignItems: "center" }}>
@@ -283,195 +189,25 @@ const TradeModal: React.FC<{
             <input style={input} type="number" step="any" min="0" required value={f.amount} onChange={(e) => set("amount", e.target.value)} /></label>
         ) : null}
         {preview ? <div style={{ ...muted, margin: "-4px 0 10px" }}>{preview}</div> : null}
-        <label style={field}>Fee (USD, optional)<input style={input} type="number" step="any" min="0" value={f.fee} onChange={(e) => set("fee", e.target.value)} /></label>
+        {!isSplit ? (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
+            <label style={field}>Fee (USD, optional)<input style={input} type="number" step="any" min="0" value={f.fee} onChange={(e) => set("fee", e.target.value)} /></label>
+            <label style={field}>FX USD→EUR (optional)<input style={input} type="number" step="any" min="0" placeholder="auto ECB" value={f.fx_rate_eur} onChange={(e) => set("fx_rate_eur", e.target.value)} /></label>
+          </div>
+        ) : null}
         <label style={field}>Note (optional)<input style={input} value={f.note} onChange={(e) => set("note", e.target.value)} /></label>
+        {!isSplit ? (
+          <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, color: "#bbc0c5", marginBottom: 10, cursor: "pointer" }}>
+            <input type="checkbox" checked={f.sync_cash} onChange={(e) => set("sync_cash", e.target.checked)} />
+            Update available cash balance ({usd(state.cash)})
+          </label>
+        ) : null}
         {error ? <div style={{ color: DOWN, fontSize: 13, marginBottom: 8 }}>{error}</div> : null}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
           <button type="button" style={ghostButton} onClick={onClose}>Cancel</button>
           <button type="submit" disabled={busy}>{busy ? "Saving…" : "Save"}</button>
         </div>
       </form>
-    </div>
-  );
-};
-
-// ------------------------------------------------------------------ the chart
-
-const ChartModal: React.FC<{ symbol: string; state: PortfolioState; onClose: () => void; onOpenEvents: (sym: string) => void; onOpenLots: (sym: string) => void }> = ({ symbol, state, onClose, onOpenEvents, onOpenLots }) => {
-  const [lang] = useLang();
-  const [range, setRange] = React.useState(() => store.get("pfChartRange", "6m"));
-  const [type, setType] = React.useState<"line" | "candle">(() => (store.get("pfChartType", "line") === "candle" ? "candle" : "line"));
-  const [data, setData] = React.useState<ChartData | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
-  React.useEffect(() => {
-    let live = true;
-    setData(null);
-    setError(null);
-    fetchChart(symbol, range).then((d) => live && setData(d)).catch((e) => live && setError((e as Error).message));
-    return () => { live = false; };
-  }, [symbol, range]);
-  React.useEffect(() => {
-    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", esc);
-    return () => document.removeEventListener("keydown", esc);
-  }, [onClose]);
-  const row: Holding | WatchItem | undefined = state.holdings.find((h) => h.symbol === symbol) || state.watchlist.find((w) => w.symbol === symbol);
-  const q = row?.quote || {};
-  const ref = q.ref_price ?? q.prev_close;
-  const chg = q.price != null && ref ? q.price - ref : null;
-  const held = row && "quantity" in row ? (row as Holding) : null;
-  const seg = (on: boolean): React.CSSProperties => ({ ...ghostButton, padding: "3px 10px", background: on ? "#2f746f" : "#23272c", color: on ? "#e4e5e7" : "#81dad3" });
-  return (
-    <div onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
-         style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", display: "grid", placeItems: "center", zIndex: 50 }}>
-      <div style={{ ...panel, width: "min(860px, 96vw)", marginBottom: 0 }}>
-        <div style={panelHead}>
-          <div><span style={{ fontSize: 20, fontWeight: 800 }}>{symbol}</span> <span style={muted}>{shortName(q.name)}</span></div>
-          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-            {held ? <button style={{ ...ghostButton, padding: "3px 10px", fontSize: 12.5, borderRadius: 8 }} onClick={() => { onClose(); onOpenLots(symbol); }}>{tr(lang, "📦 Lots / swings", "📦 批次/波段")}</button> : null}
-            <button style={{ ...ghostButton, padding: "3px 10px", fontSize: 12.5, borderRadius: 8 }} onClick={() => { onClose(); onOpenEvents(symbol); }}>{tr(lang, "🔭 Upcoming events", "🔭 未来事件")}</button>
-            <button style={iconButton} onClick={onClose} title="Close (Esc)">✕</button>
-          </div>
-        </div>
-        <div style={{ display: "flex", gap: 10, alignItems: "baseline", flexWrap: "wrap", marginBottom: 8 }}>
-          <b style={{ fontSize: 18 }}>{usd(q.price)}</b>
-          {chg != null ? <span style={{ color: color(chg) }}>{signed(chg)} ({pct(chg / ref! * 100)})</span> : null}
-          {q.session ? <span style={pill(SESSION_COLOR[q.session])}>{SESSION_LABEL[q.session]}</span> : null}
-          {q.regular_price && (q.session === "overnight" || q.session === "pre" || q.session === "post") ? <span style={muted}>Close {usd(q.regular_price)}</span> : null}
-        </div>
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-          {RANGES.map(([k, l]) => <button key={k} style={seg(k === range)} onClick={() => { setRange(k); store.set("pfChartRange", k); }}>{l}</button>)}
-          <span style={{ width: 12 }} />
-          {(["line", "candle"] as const).map((k) => (
-            <button key={k} style={seg(k === type)} onClick={() => { setType(k); store.set("pfChartType", k); }}>{k === "line" ? "Line" : "Candles"}</button>
-          ))}
-        </div>
-        {error ? <div style={{ color: DOWN, padding: 30 }}>{error}</div>
-          : !data ? <div style={{ ...muted, padding: 40 }}>⏳ Loading chart…</div>
-          : <PriceChart candles={data.candles} type={type} prevClose={range === "1d" ? data.prev_close : null} intraday={range === "1d"} />}
-        {data?.stale ? <div style={muted}>Nasdaq did not answer; showing the last stored chart.</div> : null}
-        {held ? (
-          <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 8, fontSize: 13.5 }}>
-            <span>Shares <b>{qty(held.quantity)}</b></span>
-            <span>Avg cost <b>{usd(held.avg_cost)}</b> <span style={muted}>FIFO {usd(held.fifo_avg_cost)}</span></span>
-            <span>Market value <b>{usd(held.market_value)}</b></span>
-            <span>Unrealised <b style={{ color: color(held.unrealized) }}>{signed(held.unrealized)} {pct(held.unrealized_pct)}</b></span>
-          </div>
-        ) : <div style={{ ...muted, marginTop: 8 }}>Watchlist, not held</div>}
-      </div>
-    </div>
-  );
-};
-
-const MarketWeatherBanner: React.FC<{ portfolio: DailyActionPortfolio | null }> = ({ portfolio }) => {
-  const [lang, setLang] = useLang();
-  const m = portfolio?.market;
-  if (!m) return null;
-
-  const choose = (l: "zh" | "en") => setLang(l);
-  const sev = m.severity || "info";
-  const theme = sev === "critical"
-    ? { bg: "rgba(216,131,131,0.11)", border: "rgba(216,131,131,0.52)", accent: "#f08c8c", icon: "🚨" }
-    : sev === "warn"
-      ? { bg: "rgba(227,177,119,0.10)", border: "rgba(227,177,119,0.48)", accent: "#e3b177", icon: "⚠️" }
-      : { bg: "rgba(129,218,211,0.06)", border: "rgba(129,218,211,0.24)", accent: "#81dad3", icon: "🌤️" };
-
-  const title = m.title?.[lang] || (lang === "zh" ? m.label_zh : m.label) || (lang === "zh" ? "市场状态" : "Market status");
-  const detail = m.detail?.[lang] || "";
-  const breaches = (lang === "zh" && portfolio?.breaches_zh?.length ? portfolio.breaches_zh : portfolio?.breaches) || [];
-  const badDay = portfolio?.bad_day_loss;
-  const budget = portfolio?.loss_budget_usd;
-  const overBudget = badDay != null && budget != null && budget > 0 && badDay > budget;
-
-  return (
-    <div style={{
-      background: theme.bg,
-      border: `1px solid ${theme.border}`,
-      borderRadius: 10,
-      padding: "11px 14px",
-      marginBottom: 14,
-    }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", marginBottom: 6 }}>
-        <span style={{ fontSize: 15, fontWeight: 700, color: theme.accent }}>{theme.icon} {title}</span>
-        {m.tighten_buys ? (
-          <span style={{ ...pill(theme.accent), fontSize: 11.5, background: "rgba(0,0,0,0.22)" }}>
-            {lang === "zh" ? "买盘护栏收紧：暂停补仓 / 3×ATR 间距" : "Buy guardrails tightened: pause adds / 3×ATR spacing"}
-          </span>
-        ) : null}
-        <span style={{ ...muted, fontSize: 11.5, marginLeft: "auto" }}>
-          {lang === "zh" ? "市场恐慌与宏观天气（风险背景，非涨跌预测）" : "Market & macro weather (risk context, not a forecast)"}
-        </span>
-        <div style={{ display: "flex", gap: 4 }}>
-          {(["en", "zh"] as const).map((l) => (
-            <button key={l} type="button" onClick={() => choose(l)}
-                    style={{ ...pill(lang === l ? "#81dad3" : "#6b7178"), cursor: "pointer", background: "transparent", fontSize: 11 }}>
-              {l === "zh" ? "中文" : "EN"}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {m.pills?.length ? (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: detail || breaches.length || overBudget ? 7 : 0 }}>
-          {m.pills.map((p) => (
-            <span key={p.id} style={{
-              fontSize: 12,
-              padding: "2px 8px",
-              borderRadius: 999,
-              border: `1px solid ${p.stress ? theme.border : "rgba(153,160,168,0.28)"}`,
-              background: p.stress ? "rgba(216,131,131,0.16)" : "rgba(20,24,28,0.45)",
-              color: p.stress ? theme.accent : "#cfd4da",
-              fontWeight: p.stress ? 600 : 400,
-            }}>
-              <span style={{ opacity: 0.78, marginRight: 4 }}>{p.label}</span>{p.value}
-            </span>
-          ))}
-        </div>
-      ) : null}
-
-      {detail ? <div style={{ fontSize: 12.5, color: "#cfd4da", lineHeight: 1.5 }}>{detail}</div> : null}
-
-      {m.upcoming?.length ? (
-        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center", marginTop: 7, paddingTop: 6, borderTop: "1px solid rgba(255,255,255,0.08)", fontSize: 12 }}>
-          <span style={{ color: "#99a0a8", fontWeight: 600 }}>
-            {lang === "zh" ? "近期宏观 / 政策节点：" : "Upcoming macro / policy:"}
-          </span>
-          {m.upcoming.map((ev, idx) => {
-            const isPolicy = ev.kind === "policy";
-            const badgeColor = isPolicy ? "#b07fdc" : "#79cde2";
-            const when = ev.days_away <= 0
-              ? (lang === "zh" ? "今天" : "Today")
-              : (lang === "zh" ? `${ev.days_away}天后` : `in ${ev.days_away}d`);
-            return (
-              <span key={`${ev.date}-${idx}`} style={{
-                display: "inline-flex", alignItems: "center", gap: 4,
-                padding: "2px 8px", borderRadius: 6,
-                background: "rgba(20,24,28,0.52)",
-                border: `1px solid ${isPolicy ? "rgba(176,127,220,0.35)" : "rgba(121,205,226,0.3)"}`,
-                color: "#d9dde2",
-              }}>
-                <span style={{ color: badgeColor, fontWeight: 600 }}>
-                  {isPolicy ? (lang === "zh" ? "政策" : "Policy") : (lang === "zh" ? "宏观" : "Macro")}
-                </span>
-                <span style={{ color: "#99a0a8" }}>{ev.date.slice(5)} ({when})</span>
-                <span>{lang === "zh" ? ev.title_zh : ev.title_en}</span>
-              </span>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {breaches.length || overBudget ? (
-        <div style={{ fontSize: 12, color: "#e3b177", marginTop: 6, paddingTop: 6, borderTop: "1px solid rgba(255,255,255,0.08)", lineHeight: 1.45 }}>
-          <b>{lang === "zh" ? "组合风控提醒：" : "Portfolio risk alert: "}</b>
-          {[
-            ...(overBudget ? [lang === "zh"
-              ? `极端单日预计回撤 ${usd(badDay)}（超过 ${portfolio?.loss_budget_pct ?? 5}% 预算 ${usd(budget)}）`
-              : `1-in-20 bad day ${usd(badDay)} (over ${portfolio?.loss_budget_pct ?? 5}% budget ${usd(budget)})`] : []),
-            ...breaches,
-          ].join(lang === "zh" ? " · " : " · ")}
-        </div>
-      ) : null}
     </div>
   );
 };
@@ -500,6 +236,11 @@ const Holdings: React.FC = () => {
   }, []);
   const [catalystModal, setCatalystModal] = React.useState<string | null>(null);
   const [lotModal, setLotModal] = React.useState<string | null>(null);
+  const [lotEditSellId, setLotEditSellId] = React.useState<number | null>(null);
+  const [cgtOpen, setCgtOpen] = React.useState(false);
+  const [revolutOpen, setRevolutOpen] = React.useState(false);
+  const [riskSettingsOpen, setRiskSettingsOpen] = React.useState(false);
+  const [backingUp, setBackingUp] = React.useState(false);
   const [researchTarget, setResearchTarget] = React.useState<string | null>(null);
   const [reviewOpen, setReviewOpen] = React.useState(false);
   const [catalystMap, setCatalystMap] = React.useState<Record<string, PerStockCatalysts>>({});
@@ -509,6 +250,8 @@ const Holdings: React.FC = () => {
     setCatalystLang(l);
   }, []);
   const [filter, setFilter] = React.useState("");
+  const [yearFilter, setYearFilter] = React.useState("");
+  const [sideFilter, setSideFilter] = React.useState("");
   const [watchInput, setWatchInput] = React.useState("");
   const [, setTick] = React.useState(0);
   const timer = React.useRef<number | undefined>(undefined);
@@ -529,20 +272,21 @@ const Holdings: React.FC = () => {
 
   React.useEffect(() => { void load(); }, [load]);
 
-  // Today's action changes slowly (the server caches it 10 minutes): fetched on open and every 10 minutes.
+  // Today's action changes slowly (the server caches it 10 minutes; invalidated on write or forced Refresh).
   const [actions, setActions] = React.useState<Record<string, DailyAction>>({});
   const [portfolioRisk, setPortfolioRisk] = React.useState<DailyActionPortfolio | null>(null);
   const [weekReports, setWeekReports] = React.useState<WeekReports | null>(null);
-  React.useEffect(() => {
-    const get = () => fetchDailyAction().then((r) => {
+  const refreshDailyAction = React.useCallback((force = false) =>
+    fetchDailyAction(force).then((r) => {
       setActions(Object.fromEntries(r.actions.map((a) => [a.symbol, a])));
       setPortfolioRisk(r.portfolio ?? null);
       setWeekReports(r.portfolio?.week_reports ?? null);
-    }).catch(() => undefined);
-    void get();
-    const id = window.setInterval(() => { if (!document.hidden) void get(); }, 600000);
+    }).catch(() => undefined), []);
+  React.useEffect(() => {
+    void refreshDailyAction(false);
+    const id = window.setInterval(() => { if (!document.hidden) void refreshDailyAction(false); }, 600000);
     return () => window.clearInterval(id);
-  }, []);
+  }, [refreshDailyAction]);
 
   // News storyline judgments (N.6) come every 30 minutes at most: fetched on open and every 5 minutes.
   const [news, setNews] = React.useState<NewsJudgmentReply | null>(null);
@@ -555,14 +299,6 @@ const Holdings: React.FC = () => {
 
   // The case against adding (Q.17.1): every 5 minutes, every 5 seconds while one is being written.
   const [advocate, setAdvocate] = React.useState<DevilsAdvocateReply | null>(null);
-  // Q.17.5: rewritten risk factors in the latest 10-K / 10-Q (written each weekday evening; checked half-hourly)
-  const [filings, setFilings] = React.useState<FilingChangesReply | null>(null);
-  React.useEffect(() => {
-    const get = () => fetchFilingChanges().then(setFilings).catch(() => undefined);
-    void get();
-    const id = window.setInterval(() => { if (!document.hidden) void get(); }, 1800000);
-    return () => window.clearInterval(id);
-  }, []);
   const advocateBusy = Object.values(advocate?.items ?? {}).some((i) => i.status === "queued" || i.status === "running");
   const getAdvocate = React.useCallback(() => fetchDevilsAdvocate().then(setAdvocate).catch(() => undefined), []);
   React.useEffect(() => {
@@ -605,18 +341,35 @@ const Holdings: React.FC = () => {
     : s.refresh_seconds ? `${nextIn} s until refresh`
     : s.global?.refresh_seconds ? `US closed · global markets refresh in ${nextIn} s`
     : `Market closed, no refresh; resumes when the overnight session opens (21:00 ET) in ${Math.floor(nextIn / 3600)} h ${Math.round((nextIn % 3600) / 60)} m`;
-  const txs = filter ? s.transactions.filter((x) => x.symbol === filter) : s.transactions;
-
-  const editTx = (tx: Transaction | null, preset = "") => setForm(tx ? {
-    id: tx.id, trade_date: tx.trade_date, symbol: tx.symbol, side: tx.side, price: String(tx.price), quantity: tx.quantity ? String(tx.quantity) : "",
-    amount: "", fee: tx.fee ? String(tx.fee) : "", note: tx.note || "", entry_mode: "quantity",
-  } : {
-    trade_date: todayLocal(), symbol: preset || filter, side: "buy", price: "", quantity: "", amount: "", fee: "", note: "",
-    entry_mode: store.get("pfEntryMode", "quantity") === "amount" ? "amount" : "quantity",
+  const txs = s.transactions.filter((x) => {
+    if (filter && x.symbol !== filter) return false;
+    if (yearFilter && !x.trade_date.startsWith(yearFilter)) return false;
+    if (sideFilter && x.side !== sideFilter) return false;
+    return true;
   });
+  const hasTxFilter = Boolean(filter || yearFilter || sideFilter);
+
+  const editTx = (tx: Transaction | null, preset = "") => {
+    if (tx && tx.side === "sell" && tx.lot_allocations?.length) {
+      setLotEditSellId(tx.id);
+      setLotModal(tx.symbol);
+      return;
+    }
+    setForm(tx ? {
+      id: tx.id, trade_date: tx.trade_date, trade_time: tx.trade_time ? tx.trade_time.slice(0, 5) : "",
+      symbol: tx.symbol, side: tx.side, price: String(tx.price), quantity: tx.quantity ? String(tx.quantity) : "",
+      amount: "", fee: tx.fee ? String(tx.fee) : "",
+      fx_rate_eur: tx.fx_rate_eur != null ? String(tx.fx_rate_eur) : "",
+      note: tx.note || "", entry_mode: "quantity", sync_cash: false,
+    } : {
+      trade_date: todayLocal(), trade_time: "", symbol: preset || filter, side: "buy", price: "", quantity: "", amount: "", fee: "",
+      fx_rate_eur: "", note: "", entry_mode: store.get("pfEntryMode", "quantity") === "amount" ? "amount" : "quantity",
+      sync_cash: store.get("pfSyncCash", "0") === "1",
+    });
+  };
   const delTx = async (tx: Transaction) => {
     if (!window.confirm(`Delete this trade?\n${tx.trade_date} ${tx.symbol} ${tx.quantity || ""} @ ${tx.price}`)) return;
-    try { apply((await deleteTransaction(tx.id)).state); flash("Deleted"); } catch (e) { flash((e as Error).message, true); }
+    try { apply((await deleteTransaction(tx.id)).state); flash("Deleted"); void refreshDailyAction(true); } catch (e) { flash((e as Error).message, true); }
   };
   const watch = async () => {
     const sym = watchInput.trim();
@@ -637,18 +390,28 @@ const Holdings: React.FC = () => {
         <thead><tr>{["Date", "Symbol", "Type", "Qty", "Price / amount", "Total", "Fee", "Avg cost", "Realised", "Note", ""].map((h, i) =>
           <th key={h + i} style={{ ...th, ...(i >= 3 && i <= 8 ? right : {}) }}>{h}</th>)}</tr></thead>
         <tbody>{list.map((x) => {
-          const total = x.side === "buy" || x.side === "sell" ? x.quantity * x.price : x.price;
+          const isSplit = x.side === "split";
+          const total = x.side === "buy" || x.side === "sell" ? x.quantity * x.price : isSplit ? null : x.price;
           return (
             <tr key={x.id}>
-              <td style={cell}>{x.trade_date}</td><td style={cell}><b>{x.symbol}</b></td>
+              <td style={cell}>
+                {x.trade_date}
+                {x.trade_time ? <span style={sub}>{x.trade_time.slice(0, 5)}</span> : null}
+              </td><td style={cell}><b>{x.symbol}</b></td>
               <td style={cell}><span style={pill(TX_COLOR[x.side])}>{s.tx_types[x.side] || x.side}</span>
                 {x.budget_entry_id ? <span style={{ ...muted, marginLeft: 4 }} title="Profit recorded in the budget stock item">→budget</span> : null}</td>
               <td style={{ ...cell, ...right }}>{x.quantity ? qty(x.quantity) : "—"}</td>
-              <td style={{ ...cell, ...right }}>{usd(x.price)}</td><td style={{ ...cell, ...right }}>{usd(total)}</td>
+              <td style={{ ...cell, ...right }}>{isSplit ? `×${x.price}` : usd(x.price)}</td>
+              <td style={{ ...cell, ...right }}>{total != null ? usd(total) : "—"}</td>
               <td style={{ ...cell, ...right }}>{x.fee ? usd(x.fee) : "—"}</td>
               <td style={{ ...cell, ...right }} title="Average cost at the time of the sale">{x.sale_avg_cost != null ? usd(x.sale_avg_cost) : "—"}</td>
               <td style={{ ...cell, ...right, color: x.sale_profit == null ? undefined : x.sale_profit >= 0 ? UP : DOWN }}>
                 {x.sale_profit != null ? signed(x.sale_profit) : "—"}
+                {x.sale_fifo_profit != null ? (
+                  <span style={{ ...sub, color: color(x.sale_fifo_profit) }} title="Irish CGT FIFO realised P/L">
+                    FIFO {signed(x.sale_fifo_profit)}
+                  </span>
+                ) : null}
                 {x.lot_allocations?.length && x.sale_swing_profit != null ? (
                   <span style={{ ...sub, color: color(x.sale_swing_profit) }} title={tr(pageLang, "Swing profit on the buy lots chosen for the sale", "按所选买入批次计算的波段盈亏")}>
                     {tr(pageLang, "Swing", "波段")} {signed(x.sale_swing_profit)}
@@ -674,22 +437,49 @@ const Holdings: React.FC = () => {
           ? `Holdings every ${s.refresh_seconds} s, watchlist every ${s.watch_refresh_seconds} s` : `Every ${s.refresh_seconds} s auto-refresh`) : "Closed"}
           {age != null ? ` · Quotes ${age < 60 ? `${age} s` : `${Math.round(age / 60)} min`} ago` : ""} · {nextText}</span>
         <span style={{ ...muted, marginLeft: "auto" }}>Quotes incl. overnight (21:00–4:00 ET), pre-market (4:00–9:30) and after hours (16:00–20:00)</span>
+        <button style={ghostButton} onClick={() => setRiskSettingsOpen(true)}>⚙️ {tr(pageLang, "Risk Rules", "风控阈值")}</button>
         <button style={ghostButton} onClick={() => setReviewOpen(true)}>🛡️ {tr(pageLang, "Portfolio Review", "组合复核")}</button>
-        <button style={ghostButton} onClick={() => { void load(true); flash("Refreshing quotes…"); }}>🔄 Refresh</button>
+        <button style={ghostButton} onClick={() => { void load(true); void refreshDailyAction(true); flash("Refreshing quotes & actions…"); }}>🔄 Refresh</button>
       </div>
       {error ? <div style={{ ...panel, color: DOWN }}>Quote refresh failed: {error}</div> : null}
       {s.problems.length ? <div style={{ ...panel, background: "#3d2f1d", color: "#db9780" }}>⚠️ {s.problems.join(" · ")}</div> : null}
+      {s.backup && (s.backup.ok === false || !s.backup.target_dir_exists) ? (
+        <div style={{ ...panel, background: "#391f1f", border: "1px solid #6d3030", color: "#e5a0a0", display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+          <span>⚠️ {tr(pageLang, "Google Drive backup warning:", "Google Drive 自动备份异常：")} {s.backup.error || tr(pageLang, "Backup directory not mounted", "备份目录未挂载")}</span>
+          <button
+            type="button"
+            style={{ ...ghostButton, padding: "4px 10px", fontSize: 12 }}
+            disabled={backingUp}
+            onClick={async () => {
+              setBackingUp(true);
+              try {
+                const res = await triggerBackupNow();
+                apply(res.state);
+                flash(res.ok ? "Backup complete" : (res.backup.error || "Backup unavailable"), !res.ok);
+              } catch (e) {
+                flash((e as Error).message, true);
+              } finally {
+                setBackingUp(false);
+              }
+            }}
+          >
+            {backingUp ? "Backing up…" : tr(pageLang, "Retry backup", "立即重试备份")}
+          </button>
+        </div>
+      ) : null}
 
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 16 }}>
         <Kpi label="Market value / cost" main={<>{usd(t.market_value)}<span style={{ fontSize: 14, color: "#99a0a8", fontWeight: 600 }}> / {usd(t.cost)}</span></>}
              sub={<>{t.cost > 0 ? <>Value is <span style={{ color: color(t.market_value - t.cost) }}>{(t.market_value / t.cost * 100).toFixed(1)}%</span></> : null}
-               {cny(t.market_value) ? ` · ${cny(t.market_value)}` : ""}<br />FIFO cost {usd(t.fifo_cost)}</>} />
+               {cny(t.market_value) ? ` · ${cny(t.market_value)}` : ""}<br />FIFO cost {usd(t.fifo_cost)}
+               {(t.unpriced_count ?? 0) > 0 ? <><br />Excl. {t.unpriced_count} unpriced (all cost {usd(t.total_cost_all)})</> : null}</>} />
         <Kpi label="Unrealised P&L" main={signed(t.unrealized)} tint={color(t.unrealized)}
-             sub={<><span style={{ color: color(t.unrealized) }}>{pct(t.unrealized_pct)}</span><br />FIFO <span style={{ color: color(t.fifo_unrealized) }}>{signed(t.fifo_unrealized)}</span></>} />
+             sub={<><span style={{ color: color(t.unrealized) }}>{pct(t.unrealized_pct)}</span><br />FIFO <span style={{ color: color(t.fifo_unrealized) }}>{signed(t.fifo_unrealized)}</span>
+               {(t.fees ?? 0) > 0 ? <><br />Fees {usd(t.fees)}</> : null}</>} />
         <Kpi label="Today P&L" main={signed(t.ref_pnl ?? t.day_pnl)} tint={color(t.ref_pnl ?? t.day_pnl)}
              sub={<><span style={{ color: color(t.ref_pnl ?? t.day_pnl) }}>{pct(t.ref_pnl != null ? t.ref_pnl_pct ?? null : t.day_pnl_pct)}</span>
                {" · "}{t.ref_basis === "post_close" ? "vs prev after-hours close" : t.ref_basis === "mixed" ? "vs prev after-hours close (some vs prev close)" : "vs prev close"}</>} />
-        <CashKpi cash={s.cash ?? 0} onSaved={(st) => { apply(st); flash("Cash saved"); }} onError={(m) => flash(m, true)} />
+        <CashKpi cash={s.cash ?? 0} onSaved={(st) => { apply(st); flash("Cash saved"); void refreshDailyAction(true); }} onError={(m) => flash(m, true)} />
       </div>
 
       <MarketWeatherBanner portfolio={portfolioRisk} />
@@ -710,6 +500,13 @@ const Holdings: React.FC = () => {
             ⚠ {weekReports.text[pageLang]}
           </div>
         ) : null}
+        {portfolioRisk?.proxy_symbols?.length ? (
+          <div style={{ ...muted, fontSize: 12, marginBottom: 6 }}>
+            ℹ️ {tr(pageLang,
+              `Short-history holdings (${portfolioRisk.proxy_symbols.join(", ")}) use scaled sector proxy (SOXX/SPY × 1.25) for EWMA covariance & loss budget.`,
+              `上市/历史较短标的（${portfolioRisk.proxy_symbols.join(", ")}）已自动采用板块代理（SOXX/SPY × 1.25）参与协方差与单日亏损预算计算。`)}
+          </div>
+        ) : null}
         <div style={panelHead}><div style={panelTitle}>📈 Holdings · {s.holdings.length}</div>
           <span style={muted}>Mine: buys re-average, sales leave the average unchanged. FIFO: a sale takes the oldest shares first (the Irish CGT basis). Click a row for its chart, 📦 Lots for per-order statuses & swing lot matching, or 🔭 Events for upcoming catalysts</span></div>
         {s.holdings.length ? (
@@ -725,7 +522,7 @@ const Holdings: React.FC = () => {
                                            "第 1–2 行：对比上一交易日盘后收盘（百分比和美元）；第 3–4 行：对比上周五盘后收盘（百分比和美元）")}>{tr(pageLang, "Change", "涨跌")}</th>
                   <th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (the trading day so far, from the overnight session at 21:00 ET the evening before through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（交易日从前一晚美东 21:00 夜盘起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th>
                   <th style={{ ...th, ...right }}>Avg cost</th><th style={{ ...th, ...right }}>Value / shares</th><th style={{ ...th, ...right }}>Unrealised P&L</th>
-                  <th style={th}>Action</th><th style={th}>Events</th><th style={th}>Analysts</th>
+                  <th style={th}>Action</th><th style={th}>Events</th><th style={th}>{tr(pageLang, "Analysts", "华尔街评级")}</th>
                   <th style={th} title={tr(pageLang, "Tracked funds in the newest 13F (▲ added / ▼ trimmed), the newest insider buy, 5% stake or short-seller / activist headline, and short interest", "最新 13F 中持有的跟踪基金（▲加仓/▼减仓）、最新的高管买入、5% 持股或做空/激进投资者新闻，以及空头仓位")}>{tr(pageLang, "Institutions", "机构")}</th>
                   <th style={th}>{tr(pageLang, "Lots / swings", "批次 / 波段")}</th>
                 </tr></thead>
@@ -758,7 +555,6 @@ const Holdings: React.FC = () => {
                       {actions[h.symbol] || !news?.hints[h.symbol] ? <ActionCell a={actions[h.symbol]} /> : null}
                       <NewsHint j={news?.hints[h.symbol]} labels={news?.labels} track={news?.track} />
                       <DevilsAdvocate symbol={h.symbol} item={advocate?.items[h.symbol]} labels={advocate?.labels} onAsk={askAdvocate} />
-                      <FilingFlag f={filings?.items[h.symbol]} labels={filings?.labels} />
                       <div>
                         <StockResearchButton symbol={h.symbol} onOpen={setResearchTarget} />
                       </div>
@@ -767,7 +563,7 @@ const Holdings: React.FC = () => {
                       <StockCatalystButton symbol={h.symbol} info={catalystMap[h.symbol]} lang={catalystLang} onOpen={setCatalystModal} />
                     </td>
                     <td style={cell} onClick={(e) => e.stopPropagation()}>
-                      <AnalystCell s={s.analysts?.[h.symbol]} price={h.quote?.price} open={analystOpen === h.symbol}
+                      <AnalystCell s={s.analysts?.[h.symbol]} price={h.quote?.price} open={analystOpen === h.symbol} lang={pageLang}
                                    onToggle={() => setAnalystOpen(analystOpen === h.symbol ? null : h.symbol)} />
                     </td>
                     <td style={cell} onClick={(e) => e.stopPropagation()}>
@@ -780,7 +576,8 @@ const Holdings: React.FC = () => {
                   </tr>
                   {analystOpen === h.symbol ? (
                     <tr><td colSpan={12} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
-                      <AnalystsPanel symbol={h.symbol} price={h.quote?.price} refreshKey={s.analysts?.[h.symbol]?.fetched_at} />
+                      <AnalystsPanel symbol={h.symbol} price={h.quote?.price} refreshKey={s.analysts?.[h.symbol]?.fetched_at}
+                                     lang={pageLang} onRefreshed={() => { void load(false); void refreshDailyAction(false); }} />
                     </td></tr>
                   ) : null}
                   {instOpen === h.symbol ? (
@@ -803,13 +600,12 @@ const Holdings: React.FC = () => {
         {s.watchlist.length ? (
           <div style={{ overflowX: "auto" }}>
             <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
-              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (the trading day so far, from the overnight session at 21:00 ET the evening before through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（交易日从前一晚美东 21:00 夜盘起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>Analysts</th><th style={th}>{tr(pageLang, "Institutions", "机构")}</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
+              <thead><tr><th style={th}>Stock</th><th style={th}>Price</th><th style={th}>Today</th><th style={{ ...th, ...right }} title={tr(pageLang, "Shares traded: a day (the trading day so far, from the overnight session at 21:00 ET the evening before through 20:00 after hours, or the latest day's total), the last month and the last year", "成交股数：日（交易日从前一晚美东 21:00 夜盘起累加到 20:00 盘后收盘，收盘后为最近一天的总量）、近一个月、近一年")}>{tr(pageLang, "Volume", "成交量")}</th><th style={th}>Events</th><th style={th}>{tr(pageLang, "Analysts", "华尔街评级")}</th><th style={th}>{tr(pageLang, "Institutions", "机构")}</th><th style={{ ...th, ...right }} title="The price today's move is measured from">Ref price</th><th style={th} /></tr></thead>
               <tbody>{s.watchlist.map((w) => (
                 <React.Fragment key={w.symbol}>
                 <tr onClick={() => setChart(w.symbol)} style={{ cursor: "pointer" }} title="Click to see the chart">
                   <td style={cell} title={`${w.quote?.name || w.symbol}${w.note ? ` · ${w.note}` : ""}`}><b>{w.symbol}</b>
-                    <NewsHint j={news?.hints[w.symbol]} labels={news?.labels} track={news?.track} />
-                    <FilingFlag f={filings?.items[w.symbol]} labels={filings?.labels} /></td>
+                    <NewsHint j={news?.hints[w.symbol]} labels={news?.labels} track={news?.track} /></td>
                   <td style={cell}><PriceCell q={w.quote || {}} /></td>
                   <td style={{ ...cell, color: color(w.ref_change ?? w.day_change) }} title={refTitle(w.quote)}><b>{pct(w.ref_change_pct ?? w.day_change_pct ?? null) || "—"}</b>
                     <span style={{ ...sub, color: color(w.ref_change ?? w.day_change) }}>{(w.ref_change ?? w.day_change) != null ? signed((w.ref_change ?? w.day_change)!) : ""}</span></td>
@@ -818,7 +614,7 @@ const Holdings: React.FC = () => {
                     <StockCatalystButton symbol={w.symbol} info={catalystMap[w.symbol]} lang={catalystLang} onOpen={setCatalystModal} />
                   </td>
                   <td style={cell} onClick={(e) => e.stopPropagation()}>
-                    <AnalystCell s={s.analysts?.[w.symbol]} price={w.quote?.price} open={analystOpen === w.symbol}
+                    <AnalystCell s={s.analysts?.[w.symbol]} price={w.quote?.price} open={analystOpen === w.symbol} lang={pageLang}
                                  onToggle={() => setAnalystOpen(analystOpen === w.symbol ? null : w.symbol)} />
                   </td>
                   <td style={cell} onClick={(e) => e.stopPropagation()}>
@@ -834,7 +630,8 @@ const Holdings: React.FC = () => {
                 </tr>
                 {analystOpen === w.symbol ? (
                   <tr><td colSpan={10} style={{ ...cell, background: "rgba(20,24,28,0.5)" }}>
-                    <AnalystsPanel symbol={w.symbol} price={w.quote?.price} refreshKey={s.analysts?.[w.symbol]?.fetched_at} />
+                    <AnalystsPanel symbol={w.symbol} price={w.quote?.price} refreshKey={s.analysts?.[w.symbol]?.fetched_at}
+                                   lang={pageLang} onRefreshed={() => { void load(false); void refreshDailyAction(false); }} />
                   </td></tr>
                 ) : null}
                 {instOpen === w.symbol ? (
@@ -855,27 +652,36 @@ const Holdings: React.FC = () => {
         </div>
       </div>
 
-      <AdvisorPanel holdings={s.holdings} />
-
       <IndicesPanel live={s.indices} />
 
       <GlobalMarkets g={s.global} />
 
       <div style={panel}>
         <div style={panelHead}>
-          <div style={panelTitle}>🧾 Transactions {filter
-            ? <>· only {filter} <a href="#" onClick={(e) => { e.preventDefault(); setFilter(""); }}>(show all)</a></>
+          <div style={panelTitle}>🧾 Transactions {hasTxFilter
+            ? <>· {txs.length}/{s.transactions.length} <a href="#" onClick={(e) => { e.preventDefault(); setFilter(""); setYearFilter(""); setSideFilter(""); }}>(show all)</a></>
             : `· ${s.transactions.length}`}</div>
-          <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
             <select value={filter} onChange={(e) => setFilter(e.target.value)} style={{ borderRadius: 8, border: "1px solid #4b545f", padding: "4px 8px" }}>
               <option value="">All symbols</option>
               {[...new Set(s.transactions.map((x) => x.symbol))].sort().map((x) => <option key={x} value={x}>{x}</option>)}
             </select>
+            <select value={yearFilter} onChange={(e) => setYearFilter(e.target.value)} style={{ borderRadius: 8, border: "1px solid #4b545f", padding: "4px 8px" }}>
+              <option value="">All years</option>
+              {[...new Set(s.transactions.map((x) => x.trade_date.slice(0, 4)))].sort().reverse().map((y) => <option key={y} value={y}>{y}</option>)}
+            </select>
+            <select value={sideFilter} onChange={(e) => setSideFilter(e.target.value)} style={{ borderRadius: 8, border: "1px solid #4b545f", padding: "4px 8px" }}>
+              <option value="">All types</option>
+              {(Object.entries(s.tx_types) as [Side, string][]).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <button style={ghostButton} onClick={() => setRevolutOpen(true)}>📥 {tr(pageLang, "Revolut CSV", "导入 Revolut")}</button>
+            <button style={ghostButton} onClick={() => setCgtOpen(true)}>🧾 {tr(pageLang, "Irish CGT", "爱尔兰 CGT 报税")}</button>
+            <button style={ghostButton} onClick={() => void downloadTransactionsCsv().catch((e) => flash((e as Error).message, true))}>⬇️ {tr(pageLang, "Export CSV", "导出流水")}</button>
             <button onClick={() => editTx(null)}>+ Add trade</button>
           </div>
         </div>
-        {txs.length ? txTable(filter ? txs : txs.slice(0, 8)) : <div style={muted}>No transactions yet.</div>}
-        {!filter && txs.length > 8 ? (
+        {txs.length ? txTable(hasTxFilter ? txs : txs.slice(0, 8)) : <div style={muted}>No transactions yet.</div>}
+        {!hasTxFilter && txs.length > 8 ? (
           <details style={{ marginTop: 8 }}><summary style={{ cursor: "pointer", ...muted }}>Earlier transactions · {txs.length - 8}</summary>{txTable(txs.slice(8))}</details>
         ) : null}
       </div>
@@ -898,9 +704,31 @@ const Holdings: React.FC = () => {
       ) : null}
 
       {form ? <TradeModal initial={form} state={s} onClose={() => setForm(null)}
-                          onSaved={(st, msg, err) => { apply(st); setForm(null); flash(msg, err); void load(); }} /> : null}
-      {chart ? <ChartModal symbol={chart} state={s} onClose={() => setChart(null)} onOpenEvents={(sym) => setCatalystModal(sym)} onOpenLots={(sym) => setLotModal(sym)} /> : null}
-      {lotModal ? <LotManagerModal symbol={lotModal} state={s} onClose={() => setLotModal(null)} onSaved={(st, msg) => { apply(st); flash(msg); void load(); }} onOpenChart={(sym) => setChart(sym)} /> : null}
+                          onSaved={(st, msg, err) => { apply(st); setForm(null); flash(msg, err); void load(); void refreshDailyAction(true); }} /> : null}
+      {chart ? <PriceChartModal symbol={chart} state={s} onClose={() => setChart(null)} onOpenEvents={(sym) => setCatalystModal(sym)} onOpenLots={(sym) => setLotModal(sym)} /> : null}
+      {lotModal ? (
+        <LotManagerModal
+          symbol={lotModal}
+          state={s}
+          initialEditSellId={lotEditSellId}
+          onClose={() => { setLotModal(null); setLotEditSellId(null); }}
+          onSaved={(st, msg) => { apply(st); flash(msg); void load(); void refreshDailyAction(true); }}
+          onOpenChart={(sym) => setChart(sym)}
+        />
+      ) : null}
+      {cgtOpen ? <CgtReportModal onClose={() => setCgtOpen(false)} /> : null}
+      {revolutOpen ? (
+        <RevolutImportModal
+          onClose={() => setRevolutOpen(false)}
+          onSaved={(st, msg) => { apply(st); flash(msg); void load(); void refreshDailyAction(true); }}
+        />
+      ) : null}
+      {riskSettingsOpen ? (
+        <RiskSettingsModal
+          onClose={() => setRiskSettingsOpen(false)}
+          onSaved={() => { flash("Risk rules saved"); void refreshDailyAction(true); }}
+        />
+      ) : null}
       <ResearchDrawer open={researchTarget !== null} symbol={researchTarget} onClose={() => setResearchTarget(null)} />
       <PortfolioReviewDrawer open={reviewOpen} onClose={() => setReviewOpen(false)} />
       {toast ? (

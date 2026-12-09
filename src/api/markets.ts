@@ -11,7 +11,7 @@ import { authHeaders, hostUrl } from "../auth";
 export const MARKETS_BASE = `${hostUrl(18000)}/api/markets`;
 
 export type Session = "overnight" | "pre" | "regular" | "post" | "closed";
-export type Side = "buy" | "sell" | "dividend" | "fee";
+export type Side = "buy" | "sell" | "dividend" | "fee" | "split";
 
 export interface Quote {
   symbol?: string;
@@ -71,6 +71,7 @@ export interface BuyOrderLot {
   fifo_closed_qty: number;
   fifo_status: LotOrderStatus;
   fifo_realized_pnl: number;
+  split_factor?: number;
   live_price?: number | null;
   price_diff_pct?: number | null;
   open_market_value?: number;
@@ -158,11 +159,13 @@ export interface WatchItem {
 export interface Transaction {
   id: number;
   trade_date: string;
+  trade_time?: string | null;
   symbol: string;
   side: Side;
   quantity: number;
   price: number;
   fee: number;
+  fx_rate_eur?: number | null;
   note?: string;
   budget_sync?: number;
   budget_entry_id?: number | null;
@@ -190,6 +193,21 @@ export interface Totals {
   fifo_cost: number;
   fifo_unrealized: number;
   fifo_realized: number;
+  fees?: number;
+  swing_realized?: number;
+  open_lots_cost?: number;
+  unpriced_count?: number;
+  total_cost_all?: number;
+  total_fifo_cost_all?: number;
+}
+
+export interface BackupStatus {
+  ok: boolean | null;
+  at: string | null;
+  error: string | null;
+  target_dir_exists: boolean;
+  target_exists: boolean;
+  pending: boolean;
 }
 
 export interface GlobalItem {
@@ -252,16 +270,28 @@ export interface PortfolioState {
   refreshing: boolean;
   global: GlobalState;
   cash: number;
+  backup?: BackupStatus;
   /** analysts' consensus per held or watched stock (quant_ai markets/analysts.py, 2026-11-11) */
   analysts?: Record<string, AnalystSummary>;
 }
 
-// ---- Analysts' ratings and price targets (Yahoo via yfinance; one row per firm, its newest change)
+// ---- Analysts' ratings and price targets (Yahoo via yfinance; one row per firm, its newest change + history)
 export interface AnalystChange {
   firm: string;
   graded_at: string;            // UTC, ISO
   direction: -1 | 0 | 1;        // downgrade or cut target / neither / upgrade or raised target
+  action?: string | null;
+  tier1?: boolean;
+  pt_change_pct?: number | null;
   text: string;
+  text_zh?: string;
+}
+
+export interface AnalystDrift30d {
+  target_mean_chg_pct?: number | null;
+  buy_pct_chg?: number | null;
+  since_day: string;
+  snapshots: number;
 }
 
 export interface AnalystSummary {
@@ -276,10 +306,21 @@ export interface AnalystSummary {
   analysts?: number | null;
   fetched_at?: number | null;
   error?: string | null;
+  error_at?: number | null;
   up_30d: number;
   down_30d: number;
+  upgrades_30d?: number;
+  downgrades_30d?: number;
+  pt_up_30d?: number;
+  pt_down_30d?: number;
+  pt_avg_chg_30d?: number | null;
+  tier1_down_7d?: number;
+  drift_30d?: AnalystDrift30d | null;
   /** the newest change when it is under 7 days old */
   latest: AnalystChange | null;
+  /** highest-priority change in the last 7 days (never masked by minor/neutral updates) */
+  top_alert?: AnalystChange | null;
+  recent_7d?: AnalystChange[];
 }
 
 export interface AnalystNews {
@@ -289,26 +330,51 @@ export interface AnalystNews {
   source?: string | null;
 }
 
+export interface AnalystHistoryItem {
+  graded_at: string;
+  action: string | null;
+  rating: string | null;
+  from_rating: string | null;
+  target: number | null;
+  prior_target: number | null;
+  pt_change_pct?: number | null;
+  direction: -1 | 0 | 1;
+  text: string;
+  text_zh?: string;
+}
+
 export interface AnalystFirm {
   firm: string;
   graded_at: string;
   age_days: number;
   stale: boolean;               // newest change over a year old: probably no longer covering
+  tier1?: boolean;
   rating: string | null;        // the firm's own word (Overweight, Market Perform...)
   rating_bucket: "Buy" | "Hold" | "Sell" | null;
   from_rating: string | null;
   action: string | null;        // up / down / main / init / reit
   target: number | null;
   prior_target: number | null;
+  pt_change_pct?: number | null;
   direction: -1 | 0 | 1;
   text: string;
+  text_zh?: string;
   news: AnalystNews | null;
+  history_count?: number;
+  history?: AnalystHistoryItem[];
 }
 
 export interface AnalystDetail {
   symbol: string;
   summary: AnalystSummary | Record<string, never>;
   firms: AnalystFirm[];
+  refresh?: {
+    symbol: string;
+    status: string;
+    new_changes?: number;
+    headlines?: number;
+    error?: string;
+  };
 }
 
 export interface Candle {
@@ -331,7 +397,7 @@ export interface ChartData {
   stale?: boolean;
 }
 
-export type BriefKind = "asia_europe" | "us" | "outlook" | "flash" | "advisor";
+export type BriefKind = "asia_europe" | "us" | "outlook" | "flash";
 
 export interface BriefMeta {
   id: number;
@@ -369,57 +435,11 @@ export interface Prediction {
   note: string | null;
 }
 
-/** One limit order the holdings advisor recommended, with how it played out (scored from daily bars). */
-export interface AdviceOrder {
-  id: number;
-  brief_id: number;
+export interface BriefPeerTrigger {
   symbol: string;
-  side: "buy" | "sell";
-  tag: "trim" | "rebuy" | "add" | "new" | "stop" | "exit";
-  pct: number | null;
-  shares: number | null;
-  amount_usd: number | null;
-  limit_price: number;
-  issued_ts: number;
-  issued_price: number | null;
-  valid_until: string;
-  /** waiting: a buy-back that becomes active once its sale (parent_id) fills. */
-  status: "open" | "waiting" | "filled" | "scored" | "expired" | "void";
-  filled_date: string | null;
-  eval_date: string | null;
-  eval_close: number | null;
-  edge_pct: number | null;
-  zh: string | null;
-  en: string | null;
-  /** The tested plan this order belongs to, and its backtest summary. */
-  plan: string | null;
-  note: string | null;
-  parent_id: number | null;
-}
-
-export interface AdvisorReason {
-  kind: "move" | "limit" | "earnings_prep" | "earnings_out" | "news" | "manual";
-  text: string;
-  urgent: boolean;
-}
-
-export interface AdvisorReport extends BriefMeta {
-  symbol: string | null;          // a focused update's holding; null for the daily report
-  urgent: boolean;
-  reasons: AdvisorReason[];
-}
-
-export interface AdvisorState {
-  reports: AdvisorReport[];
-  orders: AdviceOrder[];
-  scorecard: {
-    orders: number; open: number; filled_live: number; finished: number;
-    fill_rate: number | null; mean_edge_pct: number | null; win_rate: number | null; recent: AdviceOrder[];
-  };
-  cash: number;
-  running: boolean;
-  due_session: string | null;
-  schedule: string;
+  name?: string;
+  move_pct: number | null;
+  session?: string | null;
 }
 
 export interface Brief extends BriefMeta {
@@ -427,8 +447,13 @@ export interface Brief extends BriefMeta {
   body_en: string | null;
   sources: { title: string; url: string }[];
   predictions: Prediction[];
-  orders?: AdviceOrder[];
-  context: { symbol: string; name: string; move_pct: number | null; session: string | null } | null;
+  context: {
+    symbol: string;
+    name: string;
+    move_pct: number | null;
+    session: string | null;
+    peers?: BriefPeerTrigger[];
+  } | null;
 }
 
 export interface PredictionStats {
@@ -441,10 +466,23 @@ export interface PredictionStats {
   mean_confidence: number | null;
 }
 
+export interface CalibrationBucket {
+  range: string;
+  scored: number;
+  hit_rate: number | null;
+  mean_confidence?: number | null;
+  gap?: number | null;
+}
+
 export interface Scorecard {
   overall: PredictionStats;
+  deduped_overall?: PredictionStats;
+  rolling_30d?: PredictionStats;
   by_kind: Record<string, PredictionStats>;
-  calibration: { range: string; scored: number; hit_rate: number | null }[];
+  by_horizon?: Record<string, PredictionStats>;
+  by_op?: Record<string, PredictionStats>;
+  calibration: CalibrationBucket[];
+  legacy_excluded?: number;
   recent: Prediction[];
 }
 
@@ -478,7 +516,8 @@ const post = <T>(path: string, payload: unknown) =>
   call<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
 
 export const fetchPortfolio = (force = false) => call<PortfolioState>(`/portfolio/state${force ? "?force=1" : ""}`);
-export const fetchAnalysts = (symbol: string) => call<AnalystDetail>(`/analysts/${encodeURIComponent(symbol)}`);
+export const fetchAnalysts = (symbol: string, force = false) =>
+  call<AnalystDetail>(`/analysts/${encodeURIComponent(symbol)}${force ? "?force=1" : ""}`);
 export const fetchChart = (symbol: string, range: string) =>
   call<ChartData>(`/portfolio/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`);
 
@@ -490,6 +529,137 @@ export const saveTransaction = (data: Record<string, unknown>) => post<SaveResul
 export const deleteTransaction = (id: number) => post<{ state: PortfolioState }>("/portfolio/tx/delete", { id });
 export const addWatch = (symbol: string) => post<{ symbol: string; state: PortfolioState }>("/portfolio/watch/add", { symbol });
 export const removeWatch = (symbol: string) => post<{ state: PortfolioState }>("/portfolio/watch/remove", { symbol });
+
+export interface IrishCgtPeriodSummary {
+  period: string;
+  due_date: string;
+  disposal_count: number;
+  proceeds_usd: number;
+  cost_usd: number;
+  gross_gains_usd: number;
+  allowable_losses_usd: number;
+  restricted_losses_usd: number;
+  net_gain_usd: number;
+  proceeds_eur: number;
+  cost_eur: number;
+  gross_gains_eur: number;
+  allowable_losses_eur: number;
+  restricted_losses_eur: number;
+  net_gain_eur: number;
+  exemption_eur: number;
+  taxable_gain_eur: number;
+  estimated_tax_eur: number;
+}
+
+export interface IrishCgtDisposalRow {
+  sell_id: number;
+  sell_date: string;
+  period: "initial" | "later";
+  symbol: string;
+  buy_id: number;
+  buy_date: string;
+  quantity: number;
+  buy_cost_usd: number;
+  buy_fx: number | null;
+  buy_cost_eur: number | null;
+  sell_proceeds_usd: number;
+  sell_fx: number | null;
+  sell_proceeds_eur: number | null;
+  gain_usd: number;
+  gain_eur: number | null;
+  bed_and_breakfast: boolean;
+  repurchase_buy_ids: number[];
+  restricted_loss_eur: number;
+  restricted_loss_usd: number;
+  note: string;
+}
+
+export interface IrishCgtWarning {
+  sell_id: number;
+  sell_date: string;
+  symbol: string;
+  restricted_loss_usd: number;
+  restricted_loss_eur: number | null;
+  repurchase_buy_ids: number[];
+}
+
+export interface IrishCgtReport {
+  year: number;
+  available_years: number[];
+  exemption_limit_eur: number;
+  cgt_rate: number;
+  initial_period: IrishCgtPeriodSummary;
+  later_period: IrishCgtPeriodSummary;
+  full_year: Omit<IrishCgtPeriodSummary, "period" | "due_date">;
+  disposals: IrishCgtDisposalRow[];
+  bed_and_breakfast_warnings: IrishCgtWarning[];
+  missing_fx_dates: string[];
+  fx_complete: boolean;
+}
+
+export interface RevolutImportRow {
+  row: number;
+  trade_date: string;
+  trade_time: string | null;
+  symbol: string;
+  side: Side;
+  quantity: number;
+  price: number;
+  fee: number;
+  fx_rate_eur: number | null;
+  request_id: string;
+  note: string;
+  reason?: string;
+}
+
+export interface RevolutPreviewResult {
+  to_import: RevolutImportRow[];
+  duplicates: RevolutImportRow[];
+  ignored: { row: number; trade_date: string; type: string; reason: string }[];
+  errors: string[];
+  validation_problems: string[];
+}
+
+export interface RevolutCommitResult {
+  imported: number;
+  duplicates: number;
+  ignored: number;
+  state: PortfolioState;
+}
+
+async function downloadCsv(path: string, fallbackName: string): Promise<void> {
+  const resp = await fetch(`${MARKETS_BASE}${path}`, { headers: { ...authHeaders() } });
+  if (!resp.ok) {
+    const body = await resp.json().catch(() => ({}));
+    throw new Error(body.message || body.detail || `HTTP ${resp.status}`);
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = fallbackName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+export const fetchIrishCgt = (year?: number) =>
+  call<IrishCgtReport>(`/portfolio/cgt${year != null ? `?year=${year}` : ""}`);
+export const downloadIrishCgtCsv = (year: number) =>
+  downloadCsv(`/portfolio/cgt/export?year=${year}`, `irish_cgt_${year}.csv`);
+export const downloadTransactionsCsv = () =>
+  downloadCsv("/portfolio/tx/export", "portfolio_transactions.csv");
+export const triggerBackupNow = () =>
+  post<{ ok: boolean; backup: BackupStatus; state: PortfolioState }>("/portfolio/backup/now", {});
+export const previewRevolutImport = (csvText: string, invertFx = true) =>
+  post<RevolutPreviewResult>("/portfolio/import/revolut/preview", { csv_text: csvText, invert_fx: invertFx });
+export const commitRevolutImport = (csvText: string, invertFx = true, syncCash = false) =>
+  post<RevolutCommitResult>("/portfolio/import/revolut/commit", {
+    csv_text: csvText,
+    invert_fx: invertFx,
+    sync_cash: syncCash,
+  });
 
 export const fetchMacro = () => call<MacroState>("/macro");
 
@@ -510,13 +680,19 @@ export interface IndicesState {
 }
 export const fetchIndices = () => call<IndicesState>("/indices");
 export const setIndexShown = (symbol: string, shown: boolean) => post<IndicesState>("/indices", { symbol, shown });
-export const fetchBriefs = (kind = "") => call<BriefsResponse>(`/briefs${kind ? `?kind=${kind}` : ""}`);
+export const fetchBriefs = (kind = "", q = "") => {
+  const qs = new URLSearchParams();
+  if (kind) qs.set("kind", kind);
+  if (q.trim()) qs.set("q", q.trim());
+  const suffix = qs.toString();
+  return call<BriefsResponse>(`/briefs${suffix ? `?${suffix}` : ""}`);
+};
 export const fetchBrief = (id: number) => call<{ brief: Brief }>(`/briefs/${id}`).then((r) => r.brief);
 export const runBrief = (kind: string, symbol = "") => post<BriefsResponse & { started: boolean }>("/briefs/run", { kind, symbol });
-export const fetchScorecard = () => call<Scorecard>("/predictions/scorecard");
-export const fetchAdvisor = () => call<AdvisorState>("/advisor");
+export const retryBrief = (id: number) => post<BriefsResponse & { started: boolean }>(`/briefs/${id}/retry`, {});
+export const fetchScorecard = (recent = 100) => call<Scorecard>(`/predictions/scorecard?recent=${recent}`);
 export const setCash = (cash: number) => post<{ cash: number; state: PortfolioState }>("/portfolio/cash/set", { cash });
-// ------------------------------------------------------------------ 3-Layer Upcoming Catalysts & Query
+// ------------------------------------------------------------------ 3-Layer Upcoming Catalysts
 
 export type CatalystLayer = "L1_calendar" | "L2_extracted" | "L3_web";
 export type CatalystKind =
@@ -542,8 +718,16 @@ export interface CatalystSymbolMeta {
   day_change_pct: number | null;
 }
 
+export interface CatalystSource {
+  title: string;
+  url: string;
+  layer: CatalystLayer | string;
+  date?: string;
+}
+
 export interface CatalystEvent {
   id: string;
+  event_sig?: string;
   layer: CatalystLayer;
   kind: CatalystKind;
   bucket: CatalystBucket;
@@ -581,6 +765,8 @@ export interface CatalystEvent {
   detail_en: string;
   source_title: string;
   source_url: string;
+  sources?: CatalystSource[];
+  source_count?: number;
 }
 
 export interface PerStockCatalysts extends CatalystSymbolMeta {
@@ -604,29 +790,6 @@ export interface CollectionLayerStatus {
   running: boolean;
   stored_count: number;
   claude_available?: boolean;
-}
-
-export interface CatalystQuerySource {
-  id?: number;
-  symbol?: string;
-  date?: string;
-  title: string;
-  url: string;
-}
-
-export interface CatalystQueryRecord {
-  id: number;
-  created_at: number;
-  question: string;
-  scope: string;
-  days: number;
-  symbols: string[];
-  mode: "fast" | "web";
-  lang: "zh" | "en";
-  answer: string;
-  sources: CatalystQuerySource[];
-  model: string | null;
-  elapsed_s: number;
 }
 
 export interface CatalystsFeedResponse {
@@ -653,10 +816,11 @@ export interface CatalystsFeedResponse {
     watch_events: number;
     next_held: CatalystEvent | null;
     next_watch: CatalystEvent | null;
+    dismissed_count?: number;
+    calendar_coverage_days?: number;
   };
   timeline: CatalystEvent[];
   data_gaps: string[];
-  recent_queries: CatalystQueryRecord[];
 }
 
 export const fetchCatalysts = (opts?: {
@@ -679,17 +843,11 @@ export const fetchCatalysts = (opts?: {
 export const triggerCatalystsCollect = (layer: "l2" | "l3" | "all" = "l2", days = 45) =>
   post<{ started: string[]; layers: CatalystsFeedResponse["collection"] }>("/catalysts/collect", { layer, days });
 
-export const queryCatalysts = (payload: {
-  question: string;
-  scope?: string;
-  days?: number;
-  symbols?: string[];
-  mode?: "fast" | "web";
-  lang?: "zh" | "en";
-}) => post<{ result: CatalystQueryRecord; recent_queries: CatalystQueryRecord[] }>("/catalysts/query", payload);
+export const dismissCatalyst = (payload: { event_id: string; event_sig?: string; title?: string }) =>
+  post<{ dismissed: string; dismissed_count: number }>("/catalysts/dismiss", payload);
 
-export const deleteCatalystHistory = (payload: { id?: number; clear_all?: boolean }) =>
-  post<{ recent_queries: CatalystQueryRecord[] }>("/catalysts/history/delete", payload);
+export const undismissCatalyst = (payload: { event_id?: string; clear_all?: boolean }) =>
+  post<{ dismissed_count: number }>("/catalysts/undismiss", payload);
 
 // ---------------- Q.10 Lot- & Inventory-Aware Swing / Dip Guardrail ----------------
 
@@ -829,6 +987,31 @@ export interface TaskMonitorSummary {
   active_dags: number;
   job_agent_online: boolean;
   scheduler_running: boolean;
+  qdrant_lag?: number | null;
+  url_retry_backlog?: number | null;
+  backup_ok?: boolean | null;
+}
+
+export interface TaskMonitorDataHealth {
+  qdrant: {
+    points: number | null;
+    mongo_matched: number | null;
+    lag: number | null;
+    ok: boolean;
+    error?: string | null;
+  };
+  url_retry: {
+    backlog: number | null;
+    ok: boolean;
+    error?: string | null;
+  };
+  backup: {
+    ok: boolean;
+    last_at?: number | null;
+    last_iso?: string | null;
+    dir_mounted?: boolean | null;
+    error?: string | null;
+  };
 }
 
 export interface RunningTaskItem {
@@ -934,6 +1117,7 @@ export interface TaskMonitorResponse {
   status: string;
   timestamp: string;
   summary: TaskMonitorSummary;
+  data_health?: TaskMonitorDataHealth;
   running_tasks: RunningTaskItem[];
   job_agent: JobAgentInfo;
   airflow_dags: AirflowDagItem[];
@@ -1029,7 +1213,16 @@ export interface DailyActionOrder {
   atr_multiple?: number;
   hit_pct?: number;              // % of past large drops whose high reached this limit within valid_sessions
   valid_sessions?: number;
+  cancel_before_report?: boolean;
+  before_report?: boolean;
   text?: Bilingual;              // the order as one line
+}
+export interface DailyActionSuggestedLot {
+  buy_id: number;
+  trade_date: string;
+  unit_cost: number;
+  open_qty: number;
+  pnl_per_share: number;
 }
 export interface DailyAction {
   symbol: string;
@@ -1040,6 +1233,7 @@ export interface DailyAction {
   evidence: string;              // what the action rests on: a tested model, a rule, or the default
   evidence_zh?: string;
   orders: DailyActionOrder[];
+  suggested_lots?: DailyActionSuggestedLot[];
   reasons: string[];             // the English lines (older replies have only these)
   notes?: (Bilingual & { key: boolean; section?: string })[];   // key lines show first, the rest under "More"
   blocks?: string[];             // what a buy would meet today
@@ -1098,6 +1292,21 @@ export interface MarketWeather {
     hist_as_of?: string | null;
   };
 }
+export interface RiskSettings {
+  max_symbol_pct: number;
+  max_cluster_pct: number;
+  min_cash_pct: number;
+  budget_pct: number;
+  cluster_symbols: string[];
+}
+export interface WeekReportTrimPriority {
+  symbol: string;
+  days_away: number;
+  loss_usd: number;
+  loss_pct: number;
+  suggested_trim_usd: number;
+  suggested_sell_usd?: number | null;
+}
 export interface DailyActionPortfolio {
   total: number;
   cash: number;
@@ -1109,8 +1318,11 @@ export interface DailyActionPortfolio {
   breaches: string[];
   breaches_zh?: string[];
   bad_day_loss?: number | null;
+  exec_bad_day_loss_after?: number | null;
+  proxy_symbols?: string[];
   loss_budget_usd?: number | null;
   loss_budget_pct?: number;
+  settings?: RiskSettings;
   market?: MarketWeather | null;
   week_reports?: WeekReports | null;
 }
@@ -1121,8 +1333,50 @@ export interface DailyActionReply {
   portfolio: DailyActionPortfolio;
 }
 // Holdings reporting within a week, their bad report nights summed against the loss budget (Q.17 round 4)
-export interface WeekReports { symbols: string[]; loss_usd: number; budget_usd: number; over: boolean; loss_pct: number | null; text?: Bilingual }
+export interface WeekReports {
+  symbols: string[];
+  loss_usd: number;
+  budget_usd: number;
+  over: boolean;
+  loss_pct: number | null;
+  trim_priority?: WeekReportTrimPriority[];
+  text?: Bilingual;
+}
+export interface DailyActionScoreRow {
+  day: string;
+  symbol: string;
+  action: string;
+  price: number | null;
+  headline?: string | null;
+  fill_hit?: boolean;
+  gain_vs_open_pct?: number;
+  drawdown_avoided_pct?: number;
+  ret_1d_pct?: number;
+  ret_5d_pct?: number;
+  ret_15d_pct?: number;
+}
+export interface DailyActionScoreStat {
+  count: number;
+  scored: number;
+  fill_rate_pct: number | null;
+  mean_gain_vs_open_pct: number | null;
+  mean_drawdown_avoided_pct: number | null;
+  mean_ret_5d_pct: number | null;
+  mean_ret_15d_pct: number | null;
+}
+export interface DailyActionScorecard {
+  total_logged: number;
+  scored: number;
+  by_action: Record<string, DailyActionScoreStat>;
+  recent: DailyActionScoreRow[];
+}
 export const fetchDailyAction = (force = false) => call<DailyActionReply>(`/portfolio/daily-action${force ? "?force=1" : ""}`);
+export const fetchDailyActionScorecard = (recent = 30) =>
+  call<DailyActionScorecard>(`/portfolio/daily-action/scorecard?recent=${recent}`);
+export const fetchRiskSettings = () =>
+  call<{ settings: RiskSettings }>("/portfolio/risk-settings").then((r) => r.settings);
+export const saveRiskSettings = (payload: Partial<RiskSettings>) =>
+  post<{ settings: RiskSettings }>("/portfolio/risk-settings", payload).then((r) => r.settings);
 
 // ---- News storyline judgments (N.6, quant_ai markets/news_linkage.py): a hint under the Action pill, never advice
 export interface NewsJudgment {
@@ -1227,11 +1481,6 @@ export interface HintScoresReply {
 }
 export const fetchHintScores = (heldOnly = false) =>
   call<HintScoresReply>(`/portfolio/hint-scores${heldOnly ? "?held_only=1" : ""}`);
-
-// ---- Risk factors rewritten in the latest 10-K / 10-Q (Q.17.5, quant_ai markets/filing_changes.py)
-export interface FilingFlag { form: string; date: string; direction: "grown" | "rewritten" | null; sim_1a: number; cut: number; url: string | null; text: Bilingual }
-export interface FilingChangesReply { items: Record<string, FilingFlag>; labels: Record<string, Bilingual>; generated_at?: string }
-export const fetchFilingChanges = () => call<FilingChangesReply>("/portfolio/filing-changes");
 
 // ---- Weekly keyword review (quant_ai markets/keyword_review.py; proposals from quant_data tools/keyword_refresh.py)
 export type KeywordTier = "add" | "weak" | "model_none" | "unjudged";

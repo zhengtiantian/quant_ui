@@ -317,6 +317,54 @@ export const TaskMonitorPanel: React.FC = () => {
         </div>
       </div>
 
+      {/* Data & Backup Health Strip (F31) */}
+      {data?.data_health ? (
+        <div
+          style={{
+            display: "flex",
+            flexWrap: "wrap",
+            gap: "12px",
+            alignItems: "center",
+            padding: "10px 14px",
+            marginBottom: "20px",
+            background: "#1c2025",
+            borderRadius: "10px",
+            border: "1px solid #353c45",
+            fontSize: "12.5px",
+            color: "#cfd4da",
+          }}
+        >
+          <span style={{ color: "#99a0a8", fontWeight: 600 }}>
+            {L("🩺 Data & backup health:", "🩺 数据与备份健康：")}
+          </span>
+          <span>
+            {L("Qdrant sync lag:", "Qdrant 同步滞后：")}{" "}
+            <b style={{ color: (data.data_health.qdrant.lag ?? 0) > 50000 ? "#e3b177" : "#82d9a2" }}>
+              {data.data_health.qdrant.lag != null ? data.data_health.qdrant.lag.toLocaleString() : "—"}
+            </b>
+            {data.data_health.qdrant.points != null ? (
+              <span style={{ color: "#99a0a8", marginLeft: 4 }}>
+                ({data.data_health.qdrant.points.toLocaleString()} pts)
+              </span>
+            ) : null}
+          </span>
+          <span style={{ color: "#434b56" }}>|</span>
+          <span>
+            {L("url_retry backlog:", "url_retry 积压：")}{" "}
+            <b style={{ color: (data.data_health.url_retry.backlog ?? 0) > 5000 ? "#e3b177" : "#82d9a2" }}>
+              {data.data_health.url_retry.backlog != null ? data.data_health.url_retry.backlog.toLocaleString() : "—"}
+            </b>
+          </span>
+          <span style={{ color: "#434b56" }}>|</span>
+          <span>
+            {L("markets.db backup:", "markets.db 备份：")}{" "}
+            <b style={{ color: data.data_health.backup.ok ? "#82d9a2" : "#d78484" }}>
+              {data.data_health.backup.ok ? L("OK", "正常") : (data.data_health.backup.error || L("Check", "异常"))}
+            </b>
+          </span>
+        </div>
+      ) : null}
+
       {/* 0. Today and tomorrow, in time order (2026-11-04) */}
       <TaskSchedulePanel openLog={(title, source, target_id, run_id, task_id) => void openLogModal(title, source, target_id, run_id, task_id)} />
 

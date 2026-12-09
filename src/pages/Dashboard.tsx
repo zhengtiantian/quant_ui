@@ -1,19 +1,18 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import LangSwitch from "../LangSwitch";
 import { useLang, tr } from "../lang";
 import Holdings from "./Holdings";
-import Briefs from "./Briefs";
-import Keywords from "./Keywords";
-import SmartMoney from "./SmartMoney";
-import QuantModelPanel from "../components/QuantModelPanel";
-import PositionsPanel from "../components/PositionsPanel";
-import TaskMonitorPanel from "../components/TaskMonitorPanel";
-import NewsRagPanel from "../components/NewsRagPanel";
 import { ResearchDrawer } from "../components/markets/ResearchDrawer";
 import { PortfolioReviewDrawer } from "../components/markets/PortfolioReviewDrawer";
 import { hostUrl, signOut, useSession } from "../auth";
 import { fetchKeywordSummary } from "../api/markets";
 import type { KeywordSummary } from "../api/markets";
+
+const SmartMoney = lazy(() => import("./SmartMoney"));
+const Briefs = lazy(() => import("./Briefs"));
+const Keywords = lazy(() => import("./Keywords"));
+const TaskMonitorPanel = lazy(() => import("../components/TaskMonitorPanel"));
+const NewsRagPanel = lazy(() => import("../components/NewsRagPanel"));
 
 // The Jobs / Budget / Time dashboard (job_agent, kept running by launchd on :5050) shown inside this
 // one: its own page in embed mode, which drops its module switch and uses this palette.
@@ -53,15 +52,12 @@ const Dashboard: React.FC = () => {
     const [reviewOpen, setReviewOpen] = React.useState(false);
     const username = localStorage.getItem("username");
     const kw = useKeywordSummary();
-    type Tab = "quant" | "holdings" | "smart" | "briefs" | "news_rag" | "positions" | "tasks" | "keywords" | AgentModule;
-    const TABS: Tab[] = ["quant", "holdings", "smart", "briefs", "news_rag", "positions", "tasks", "keywords", "jobs", "budget", "time"];
-    // Tabs merged into Quant Model (2026-11-08); old ?tab= links still land there.
-    const LEGACY: Record<string, Tab> = { signals: "quant", performance: "quant", strategy: "quant" };
+    type Tab = "holdings" | "smart" | "briefs" | "news_rag" | "tasks" | "keywords" | AgentModule;
+    const TABS: Tab[] = ["holdings", "smart", "briefs", "news_rag", "tasks", "keywords", "jobs", "budget", "time"];
     // ?tab=briefs opens straight on a tab
     const [tab, setTab] = React.useState<Tab>(() => {
-        const raw = new URLSearchParams(window.location.search).get("tab") ?? "";
-        const wanted = (LEGACY[raw] ?? raw) as Tab;
-        return TABS.includes(wanted) ? wanted : "quant";
+        const raw = (new URLSearchParams(window.location.search).get("tab") ?? "") as Tab;
+        return TABS.includes(raw) ? raw : "holdings";
     });
     // An agent tab's frame is loaded on first visit and kept, so switching back does not reload it.
     const [visited, setVisited] = React.useState<Set<AgentModule>>(() => new Set());
@@ -76,6 +72,8 @@ const Dashboard: React.FC = () => {
         signOut();
         window.location.href = "/";
     };
+
+    const tabFallback = <div style={{ color: "#99a0a8", padding: "20px 0" }}>⏳ {tr(lang, "Loading module…", "正在加载模块…")}</div>;
 
     return (
         <div style={{ padding: "20px" }}>
@@ -131,12 +129,10 @@ const Dashboard: React.FC = () => {
             </header>
 
             <div style={{ display: "flex", gap: "10px", marginBottom: "16px", flexWrap: "wrap" }}>
-                <button onClick={() => setTab("quant")} style={tabStyle(tab === "quant")}>Quant Model</button>
                 <button onClick={() => setTab("holdings")} style={tabStyle(tab === "holdings")}>My Holdings</button>
                 <button onClick={() => setTab("smart")} style={tabStyle(tab === "smart")}>🐋 {tr(lang, "Smart Money", "机构动向")}</button>
                 <button onClick={() => setTab("briefs")} style={tabStyle(tab === "briefs")}>Market Briefs</button>
                 <button onClick={() => setTab("news_rag")} style={tabStyle(tab === "news_rag")}>🔎 News Q&amp;A</button>
-                <button onClick={() => setTab("positions")} style={tabStyle(tab === "positions")}>Positions</button>
                 <button onClick={() => setTab("tasks")} style={tabStyle(tab === "tasks")}>⏱️ Task Monitor</button>
                 <button onClick={() => setTab("keywords")} style={tabStyle(tab === "keywords")}>
                     🔤 Keywords
@@ -168,22 +164,22 @@ const Dashboard: React.FC = () => {
                                  border: "1px solid #434b56", borderRadius: 12, background: "#16191d" }}
                     />
                 ))}
-                {!ready || isAgent ? null : tab === "quant" ? (
-                    <QuantModelPanel />
-                ) : tab === "holdings" ? (
+                {!ready || isAgent ? null : tab === "holdings" ? (
                     <Holdings />
-                ) : tab === "smart" ? (
-                    <SmartMoney />
-                ) : tab === "briefs" ? (
-                    <Briefs />
-                ) : tab === "news_rag" ? (
-                    <NewsRagPanel />
-                ) : tab === "positions" ? (
-                    <PositionsPanel />
-                ) : tab === "keywords" ? (
-                    <Keywords />
                 ) : (
-                    <TaskMonitorPanel />
+                    <Suspense fallback={tabFallback}>
+                        {tab === "smart" ? (
+                            <SmartMoney />
+                        ) : tab === "briefs" ? (
+                            <Briefs />
+                        ) : tab === "news_rag" ? (
+                            <NewsRagPanel />
+                        ) : tab === "keywords" ? (
+                            <Keywords />
+                        ) : (
+                            <TaskMonitorPanel />
+                        )}
+                    </Suspense>
                 )}
             </main>
             <ResearchDrawer open={researchOpen} symbol={null} onClose={() => setResearchOpen(false)} />

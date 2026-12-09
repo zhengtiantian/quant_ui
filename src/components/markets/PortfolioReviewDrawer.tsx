@@ -1,6 +1,12 @@
 import React from "react";
 import { tr, useLang } from "../../lang";
 import {
+  fetchDailyActionScorecard,
+} from "../../api/markets";
+import type {
+  DailyActionScorecard,
+} from "../../api/markets";
+import {
   fetchPortfolioReviewDetail,
   fetchPortfolioReviewHistory,
   runPortfolioReview,
@@ -24,13 +30,14 @@ export const PortfolioReviewDrawer: React.FC<{
   const [lang] = useLang();
   const L = React.useCallback((en: string, zh: string) => tr(lang, en, zh), [lang]);
 
-  const [mode, setMode] = React.useState<"real" | "paper" | "both">("real");
   const [maxDecisions, setMaxDecisions] = React.useState(5);
   const [running, setRunning] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [report, setReport] = React.useState<PortfolioReviewReport | null>(null);
   const [history, setHistory] = React.useState<PortfolioReviewSummary[]>([]);
   const [expandedEv, setExpandedEv] = React.useState<Record<number, boolean>>({});
+  const [scorecard, setScorecard] = React.useState<DailyActionScorecard | null>(null);
+  const [scoreOpen, setScoreOpen] = React.useState(false);
 
   const loadHistory = React.useCallback(async () => {
     const items = await fetchPortfolioReviewHistory(undefined, 10);
@@ -47,6 +54,9 @@ export const PortfolioReviewDrawer: React.FC<{
         const latest = await fetchPortfolioReviewDetail(items[0].run_id);
         if (!cancelled && latest) setReport(latest);
       }
+      fetchDailyActionScorecard(20)
+        .then((sc) => { if (!cancelled) setScorecard(sc); })
+        .catch(() => undefined);
     })();
     return () => {
       cancelled = true;
@@ -68,7 +78,7 @@ export const PortfolioReviewDrawer: React.FC<{
     setExpandedEv({});
     try {
       const res = await runPortfolioReview({
-        mode,
+        mode: "real",
         max_decisions: maxDecisions,
         lang,
         save_history: true,
@@ -137,33 +147,8 @@ export const PortfolioReviewDrawer: React.FC<{
           {/* Controls */}
           <div style={{ background: "#1d2229", border: "1px solid #303742", borderRadius: 10, padding: 12 }}>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, flexWrap: "wrap" }}>
-              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-                {(
-                  [
-                    ["real", L("Real Holdings", "真实持仓")],
-                    ["paper", L("Paper", "模拟盘")],
-                    ["both", L("Both", "全部")],
-                  ] as const
-                ).map(([m, label]) => (
-                  <button
-                    key={m}
-                    type="button"
-                    disabled={running}
-                    onClick={() => setMode(m)}
-                    style={{
-                      background: mode === m ? "#1f4f63" : "#252c35",
-                      color: mode === m ? "#e8f6fb" : "#aeb6bf",
-                      border: `1px solid ${mode === m ? "#458ea9" : "#3a4452"}`,
-                      borderRadius: 999,
-                      padding: "4px 11px",
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: running ? "not-allowed" : "pointer",
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
+              <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                <span style={pill("#458ea9")}>{L("Real Holdings", "真实持仓")}</span>
               </div>
 
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
@@ -361,6 +346,52 @@ export const PortfolioReviewDrawer: React.FC<{
                 )}
               </div>
             </>
+          ) : null}
+
+          {/* Daily Action Scorecard (F25 post-hoc) */}
+          {scorecard ? (
+            <div style={{ background: "#1a1f25", border: "1px solid #2b313a", borderRadius: 10, padding: 12 }}>
+              <button
+                type="button"
+                onClick={() => setScoreOpen((o) => !o)}
+                style={{ background: "transparent", border: 0, padding: 0, width: "100%", display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer", color: "#cfd6de", fontSize: 13, fontWeight: 700 }}
+              >
+                <span>📊 {L("Daily Action Scorecard (5d / 15d)", "F25 每日行动事后回测打分")} ({scorecard.scored}/{scorecard.total_logged})</span>
+                <span style={muted}>{scoreOpen ? "▴" : "▾"}</span>
+              </button>
+              {scoreOpen ? (
+                <div style={{ marginTop: 10, display: "flex", flexDirection: "column", gap: 8, fontSize: 12 }}>
+                  <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                    {Object.entries(scorecard.by_action || {}).map(([act, st]) => (
+                      <span key={act} style={{ background: "#14181d", border: "1px solid #2c343f", borderRadius: 6, padding: "4px 8px" }}>
+                        <b>{act}</b>: {st.scored}/{st.count}
+                        {st.fill_rate_pct != null ? ` · fill ${st.fill_rate_pct}%` : ""}
+                        {st.mean_gain_vs_open_pct != null ? ` · vsOpen ${st.mean_gain_vs_open_pct >= 0 ? "+" : ""}${st.mean_gain_vs_open_pct}%` : ""}
+                        {st.mean_drawdown_avoided_pct != null ? ` · avoided ${st.mean_drawdown_avoided_pct >= 0 ? "+" : ""}${st.mean_drawdown_avoided_pct}%` : ""}
+                        {st.mean_ret_5d_pct != null ? ` · 5d ${st.mean_ret_5d_pct >= 0 ? "+" : ""}${st.mean_ret_5d_pct}%` : ""}
+                      </span>
+                    ))}
+                  </div>
+                  {scorecard.recent?.length ? (
+                    <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                      {scorecard.recent.slice(0, 8).map((r, i) => (
+                        <div key={`${r.day}-${r.symbol}-${i}`} style={{ display: "flex", justifyContent: "space-between", gap: 8, background: "#14181d", borderRadius: 6, padding: "4px 8px" }}>
+                          <span>{r.day} <b>{r.symbol}</b> <span style={pill("#79cde2")}>{r.action}</span></span>
+                          <span style={muted}>
+                            {r.gain_vs_open_pct != null ? `${r.fill_hit ? "hit" : "unfilled"} ${r.gain_vs_open_pct >= 0 ? "+" : ""}${r.gain_vs_open_pct}%` : null}
+                            {r.drawdown_avoided_pct != null ? `avoided ${r.drawdown_avoided_pct >= 0 ? "+" : ""}${r.drawdown_avoided_pct}%` : null}
+                            {r.ret_5d_pct != null ? `5d ${r.ret_5d_pct >= 0 ? "+" : ""}${r.ret_5d_pct}%` : null}
+                            {r.ret_15d_pct != null ? ` · 15d ${r.ret_15d_pct >= 0 ? "+" : ""}${r.ret_15d_pct}%` : null}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div style={muted}>{L("No past-day scored records yet (records from previous trading days score automatically).", "暂无过往交易日已评分记录（次日起自动比对后续 K 线打分）。")}</div>
+                  )}
+                </div>
+              ) : null}
+            </div>
           ) : null}
 
           {/* History */}

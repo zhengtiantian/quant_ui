@@ -1,6 +1,6 @@
 import React from "react";
 import { useLang } from "../lang";
-import { fetchBrief, fetchBriefs, fetchMacro, fetchScorecard, runBrief } from "../api/markets";
+import { fetchBrief, fetchBriefs, fetchMacro, fetchScorecard, retryBrief, runBrief } from "../api/markets";
 import type { Brief, BriefMeta, BriefsResponse, MacroState, Prediction, PredictionStats, Scorecard } from "../api/markets";
 import Markdown from "../components/markets/Markdown";
 import { DOWN, UP, cell, color, ghostButton, muted, num, panel, panelHead, panelTitle, pill, right, th } from "../components/markets/format";
@@ -16,14 +16,18 @@ import { DOWN, UP, cell, color, ghostButton, muted, num, panel, panelHead, panel
  */
 
 const KIND_LABEL: Record<string, string> = {
-  asia_europe: "🌏 Asia & Europe", us: "🇺🇸 US markets", outlook: "🔭 Week ahead", flash: "⚡ Flash", advisor: "🧭 Holdings advisor",
+  asia_europe: "🌏 Asia & Europe", us: "🇺🇸 US markets", outlook: "🔭 Week ahead", flash: "⚡ Flash",
 };
-const KIND_GROUP: Record<string, string> = { asia_europe: "Summary", us: "Summary", outlook: "Forward", flash: "Forward", advisor: "Advice" };
+const KIND_GROUP: Record<string, string> = { asia_europe: "Summary", us: "Summary", outlook: "Forward", flash: "Forward" };
 const OP_TEXT: Record<string, string> = { ">=": "≥", "<=": "≤", "abs>=": "|move| ≥", "abs<=": "|move| ≤" };
 const STATUS_COLOR: Record<string, string> = { hit: "#84d6a3", miss: "#d88383", pending: "#99a0a8", void: "#7a838e" };
+const WARN = "#e0b36b";
 const when = (ts: number | null) => (ts ? new Date(ts * 1000).toLocaleString() : "");
 const label = (b: BriefMeta) => `${KIND_LABEL[b.kind] || b.kind}${b.topic ? ` · ${b.topic}` : ""}`;
-const pctText = (v: number | null) => (v == null ? "—" : `${(v * 100).toFixed(0)}%`);
+const pctText = (v: number | null | undefined) => (v == null ? "—" : `${(v * 100).toFixed(0)}%`);
+const brierColor = (s: PredictionStats) =>
+  s.hit_rate == null ? "#bbc0c5" : (s.brier != null && s.brier >= 0.25) || s.hit_rate < 0.5 ? DOWN
+  : s.mean_confidence != null && s.hit_rate - s.mean_confidence <= -0.05 ? WARN : UP;
 
 const MacroBoard: React.FC<{ m: MacroState | null }> = ({ m }) => {
   if (!m) return null;
@@ -58,7 +62,7 @@ const PredictionRows: React.FC<{ rows: Prediction[]; lang: "zh" | "en"; showBrie
       <tbody>{rows.map((p) => (
         <tr key={p.id}>
           <td style={cell}>{(lang === "zh" ? p.text_zh : p.text_en) || p.text_en || p.text_zh}</td>
-          {showBrief ? <td style={{ ...cell, whiteSpace: "nowrap" }}>{KIND_LABEL[p.kind]}</td> : null}
+          {showBrief ? <td style={{ ...cell, whiteSpace: "nowrap" }}>{KIND_LABEL[p.kind] || p.kind}</td> : null}
           <td style={{ ...cell, whiteSpace: "nowrap" }}>{p.target_date}</td>
           <td style={{ ...cell, whiteSpace: "nowrap" }}><b>{p.name || p.symbol}</b> {OP_TEXT[p.op]} {p.threshold > 0 && p.op.length === 2 ? "+" : ""}{p.threshold}%</td>
           <td style={{ ...cell, ...right }}>{p.confidence != null ? `${Math.round(p.confidence * 100)}%` : "—"}</td>
@@ -70,39 +74,94 @@ const PredictionRows: React.FC<{ rows: Prediction[]; lang: "zh" | "en"; showBrie
   </div>
 );
 
-const StatLine: React.FC<{ name: string; s: PredictionStats }> = ({ name, s }) => (
-  <div style={{ border: "1px solid #434b56", borderRadius: 10, padding: "8px 12px", background: "#23272c", minWidth: 170 }}>
+const StatLine: React.FC<{ name: string; s: PredictionStats; sub?: string }> = ({ name, s, sub }) => (
+  <div style={{ border: "1px solid #434b56", borderRadius: 10, padding: "8px 12px", background: "#23272c", minWidth: 165 }}>
     <div style={{ ...muted, fontWeight: 700 }}>{name}</div>
-    <div style={{ fontSize: 20, fontWeight: 800, color: s.hit_rate == null ? "#bbc0c5" : s.hit_rate >= 0.5 ? UP : DOWN }}>{pctText(s.hit_rate)}</div>
+    <div style={{ fontSize: 20, fontWeight: 800, color: brierColor(s) }}>{pctText(s.hit_rate)}</div>
     <div style={muted}>{s.hits}/{s.scored} hit · {s.pending} pending
       {s.brier != null ? <> · Brier <b>{s.brier.toFixed(3)}</b></> : null}
       {s.mean_confidence != null ? <> · avg conf {pctText(s.mean_confidence)}</> : null}</div>
+    {sub ? <div style={{ ...muted, fontSize: 11.5, marginTop: 2 }}>{sub}</div> : null}
   </div>
 );
 
 const ScorecardPanel: React.FC<{ card: Scorecard | null; lang: "zh" | "en" }> = ({ card, lang }) => {
   const [open, setOpen] = React.useState(false);
+  const [callKind, setCallKind] = React.useState("");
+  const [callStatus, setCallStatus] = React.useState("");
+  const [callSym, setCallSym] = React.useState("");
   if (!card) return null;
+
+  const dedup = card.deduped_overall;
+  const dedupSub = dedup && dedup.scored > 0
+    ? `Deduped (${dedup.scored}): ${pctText(dedup.hit_rate)}${dedup.brier != null ? ` · Brier ${dedup.brier.toFixed(3)}` : ""}`
+    : undefined;
+  const symQ = callSym.trim().toUpperCase();
+  const filteredRecent = card.recent.filter((p) => {
+    if (callKind && p.kind !== callKind) return false;
+    if (callStatus && p.status !== callStatus) return false;
+    if (symQ && !p.symbol.toUpperCase().includes(symQ) && !(p.name || "").toUpperCase().includes(symQ)) return false;
+    return true;
+  });
+
   return (
     <div style={panel}>
       <div style={panelHead}>
         <div style={panelTitle}>🎯 Prediction scorecard</div>
-        <span style={muted}>Every brief ends with checkable calls, scored against the real close after the market shuts. Brier score: 0 is perfect, 0.25 is what always saying 50% earns.</span>
+        <span style={muted}>
+          Active briefs scored against real closes (0 = perfect, 0.25 = coin-flip 50%)
+          {card.legacy_excluded ? ` · ${card.legacy_excluded} legacy advisor calls excluded` : ""}.
+        </span>
       </div>
       <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-        <StatLine name="All briefs" s={card.overall} />
+        <StatLine name="All active" s={card.overall} sub={dedupSub} />
+        {card.rolling_30d && card.rolling_30d.total > 0 ? <StatLine name="📆 30d rolling" s={card.rolling_30d} /> : null}
         {Object.entries(card.by_kind).map(([k, s]) => <StatLine key={k} name={KIND_LABEL[k] || k} s={s} />)}
+        {card.by_horizon && Object.keys(card.by_horizon).length ? (
+          <div style={{ border: "1px solid #434b56", borderRadius: 10, padding: "8px 12px", background: "#23272c", minWidth: 195 }}>
+            <div style={{ ...muted, fontWeight: 700 }}>By horizon</div>
+            {Object.entries(card.by_horizon).map(([h, s]) => (
+              <div key={h} style={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums" }}>
+                <b>{h}</b>: <b style={{ color: brierColor(s) }}>{pctText(s.hit_rate)}</b>
+                <span style={muted}> vs {pctText(s.mean_confidence)}{s.brier != null ? ` · Brier ${s.brier.toFixed(3)}` : ""} ({s.scored})</span>
+              </div>
+            ))}
+          </div>
+        ) : null}
         <div style={{ border: "1px solid #434b56", borderRadius: 10, padding: "8px 12px", background: "#23272c" }}>
-          <div style={{ ...muted, fontWeight: 700 }}>Calibration (stated confidence → hit rate)</div>
-          {card.calibration.map((b) => (
-            <div key={b.range} style={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums" }}>{b.range}: <b>{pctText(b.hit_rate)}</b> <span style={muted}>({b.scored})</span></div>
-          ))}
+          <div style={{ ...muted, fontWeight: 700 }}>Calibration (conf → hit)</div>
+          {card.calibration.map((b) => {
+            const gapColor = b.gap == null ? "#bbc0c5" : b.gap <= -0.05 ? DOWN : b.gap >= 0 ? UP : WARN;
+            return (
+              <div key={b.range} style={{ fontSize: 12.5, fontVariantNumeric: "tabular-nums" }}>
+                {b.range}: <b style={{ color: gapColor }}>{pctText(b.hit_rate)}</b>{" "}
+                <span style={muted}>({b.scored}{b.gap != null ? `, ${b.gap >= 0 ? "+" : ""}${Math.round(b.gap * 100)}pp` : ""})</span>
+              </div>
+            );
+          })}
         </div>
       </div>
       {card.recent.length ? (
         <details style={{ marginTop: 10 }} open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)}>
-          <summary style={{ cursor: "pointer", ...muted }}>Recent calls · {card.recent.length}</summary>
-          <PredictionRows rows={card.recent} lang={lang} showBrief />
+          <summary style={{ cursor: "pointer", ...muted }}>Recent calls · {filteredRecent.length}/{card.recent.length}</summary>
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", margin: "8px 0" }}>
+            <select value={callKind} onChange={(e) => setCallKind(e.target.value)}
+                    style={{ borderRadius: 8, border: "1px solid #4b545f", padding: "3px 8px", fontSize: 12.5 }}>
+              <option value="">All kinds</option>
+              {Object.entries(KIND_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+            </select>
+            <select value={callStatus} onChange={(e) => setCallStatus(e.target.value)}
+                    style={{ borderRadius: 8, border: "1px solid #4b545f", padding: "3px 8px", fontSize: 12.5 }}>
+              <option value="">All results</option>
+              <option value="miss">✗ Miss only</option>
+              <option value="hit">✓ Hit only</option>
+              <option value="pending">Pending</option>
+              <option value="void">Void</option>
+            </select>
+            <input value={callSym} onChange={(e) => setCallSym(e.target.value)} placeholder="Filter symbol…"
+                   style={{ width: 130, borderRadius: 8, border: "1px solid #4b545f", padding: "3px 8px", fontSize: 12.5 }} />
+          </div>
+          <PredictionRows rows={filteredRecent} lang={lang} showBrief />
         </details>
       ) : <div style={{ ...muted, marginTop: 8 }}>No calls yet.</div>}
     </div>
@@ -115,6 +174,7 @@ const Briefs: React.FC = () => {
   const [brief, setBrief] = React.useState<Brief | null>(null);
   const [lang, setLang] = useLang();
   const [kind, setKind] = React.useState("");
+  const [searchQ, setSearchQ] = React.useState("");
   const [macro, setMacro] = React.useState<MacroState | null>(null);
   const [card, setCard] = React.useState<Scorecard | null>(null);
   const [flashSymbol, setFlashSymbol] = React.useState("");
@@ -122,15 +182,15 @@ const Briefs: React.FC = () => {
 
   const load = React.useCallback(async () => {
     try {
-      const r = await fetchBriefs(kind);
+      const r = await fetchBriefs(kind, searchQ);
       setList(r);
       setError(null);
       setSelected((cur) => cur ?? r.briefs.find((b) => b.status === "done")?.id ?? r.briefs[0]?.id ?? null);
-      fetchScorecard().then(setCard).catch(() => setCard(null));
+      fetchScorecard(100).then(setCard).catch(() => setCard(null));
     } catch (e) {
       setError((e as Error).message);
     }
-  }, [kind]);
+  }, [kind, searchQ]);
 
   React.useEffect(() => { void load(); }, [load]);
   React.useEffect(() => { fetchMacro().then(setMacro).catch(() => setMacro(null)); }, []);
@@ -159,6 +219,18 @@ const Briefs: React.FC = () => {
     }
   };
 
+  const retry = async (b: Brief) => {
+    if (!window.confirm(`Retry ${label(b)} (${b.session_date})? It uses your Claude subscription quota.`)) return;
+    try {
+      const r = await retryBrief(b.id);
+      setList((cur) => (cur ? { ...cur, kinds: r.kinds } : cur));
+      if (!r.started) setError("That brief is already queued or running");
+      window.setTimeout(() => void load(), 1500);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const body = brief ? (lang === "zh" ? brief.body_zh : brief.body_en) : null;
   const bw = list ? Object.keys(list.bellwethers) : [];
   return (
@@ -166,7 +238,7 @@ const Briefs: React.FC = () => {
       <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
         <b style={{ fontSize: 18, marginRight: 8 }}>📰 Market briefs</b>
         <span style={muted}>Week ahead 13:30 · Asia & Europe 14:00 Dublin · US after 20:00 New York · weekdays ·
-          ⚡ Flash when a bellwether moves {list?.flash_threshold ?? 5}%+ outside regular hours</span>
+          ⚡ Flash when a bellwether moves {list?.flash_threshold ?? 5}%+ overnight / pre / post</span>
         <span style={{ marginLeft: "auto", display: "flex", gap: 6, flexWrap: "wrap" }}>
           {["outlook", "asia_europe", "us"].map((k) => (
             <button key={k} style={ghostButton} disabled={list?.kinds[k]?.running} onClick={() => void generate(k)}>
@@ -189,11 +261,13 @@ const Briefs: React.FC = () => {
       <div style={{ display: "grid", gridTemplateColumns: "minmax(220px, 300px) 1fr", gap: 16, alignItems: "start" }}>
         <div style={{ ...panel, padding: 10 }}>
           <select value={kind} onChange={(e) => { setKind(e.target.value); setSelected(null); }}
-                  style={{ width: "100%", marginBottom: 8, borderRadius: 8, border: "1px solid #4b545f", padding: "5px 8px" }}>
+                  style={{ width: "100%", marginBottom: 6, borderRadius: 8, border: "1px solid #4b545f", padding: "5px 8px" }}>
             <option value="">All briefs</option>
             {Object.entries(KIND_LABEL).map(([k, l]) => <option key={k} value={k}>{KIND_GROUP[k]} · {l}</option>)}
           </select>
-          {!list ? <div style={muted}>Loading…</div> : !list.briefs.length ? <div style={muted}>No briefs yet.</div> : list.briefs.map((b) => (
+          <input value={searchQ} onChange={(e) => setSearchQ(e.target.value)} placeholder="Search symbol / headline…"
+                 style={{ width: "100%", boxSizing: "border-box", marginBottom: 8, borderRadius: 8, border: "1px solid #4b545f", padding: "5px 8px", fontSize: 12.5 }} />
+          {!list ? <div style={muted}>Loading…</div> : !list.briefs.length ? <div style={muted}>No briefs match.</div> : list.briefs.map((b) => (
             <div key={b.id} onClick={() => setSelected(b.id)}
                  style={{ padding: "8px 8px", borderRadius: 8, cursor: "pointer", marginBottom: 2, background: b.id === selected ? "#213b2f" : "transparent" }}>
               <div style={{ display: "flex", justifyContent: "space-between", gap: 6, fontSize: 12.5 }}>
@@ -213,11 +287,24 @@ const Briefs: React.FC = () => {
                 <div>
                   <div style={{ ...muted }}>{KIND_GROUP[brief.kind]} · {label(brief)} · {brief.session_date}
                     {brief.context?.move_pct != null ? <> · trigger <b style={{ color: color(brief.context.move_pct) }}>{brief.context.move_pct > 0 ? "+" : ""}{brief.context.move_pct}%</b>{brief.context.session ? ` ${brief.context.session}` : ""}</> : null}</div>
+                  {brief.context?.peers && brief.context.peers.length > 1 ? (
+                    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginTop: 4 }}>
+                      {brief.context.peers.map((p) => (
+                        <span key={p.symbol} style={pill(p.move_pct != null && p.move_pct >= 0 ? UP : DOWN)}>
+                          {p.symbol} {p.move_pct != null ? `${p.move_pct > 0 ? "+" : ""}${p.move_pct}%` : ""}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
                   <div style={{ fontSize: 19, fontWeight: 800, marginTop: 2 }}>
                     {brief.status === "done" ? (lang === "zh" ? brief.headline_zh : brief.headline_en) : brief.status === "running" ? "⏳ Writing…" : "Failed"}
                   </div>
                 </div>
                 <div style={{ display: "flex", gap: 4 }}>
+                  {brief.status === "failed" ? (
+                    <button onClick={() => void retry(brief)} disabled={list?.kinds[brief.kind]?.running}
+                            style={{ ...ghostButton, padding: "3px 10px" }}>🔄 Retry</button>
+                  ) : null}
                   {(["en", "zh"] as const).map((l) => (
                     <button key={l} onClick={() => setLang(l)}
                             style={{ ...ghostButton, padding: "3px 10px", background: lang === l ? "#81dad3" : "#23272c", color: lang === l ? "#23272c" : "#81dad3" }}>
@@ -238,7 +325,7 @@ const Briefs: React.FC = () => {
                 <div style={{ marginTop: 14 }}>
                   <div style={{ fontWeight: 700, marginBottom: 4 }}>Sources</div>
                   <ol style={{ margin: 0, paddingLeft: 20, fontSize: 13 }}>
-                    {brief.sources.map((s) => <li key={s.url}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}
+                    {brief.sources.map((s, idx) => <li key={`${s.url}-${idx}`}><a href={s.url} target="_blank" rel="noreferrer">{s.title}</a></li>)}
                   </ol>
                 </div>
               ) : null}
