@@ -14,15 +14,60 @@ const Keywords = lazy(() => import("./Keywords"));
 const TaskMonitorPanel = lazy(() => import("../components/TaskMonitorPanel"));
 const NewsRagPanel = lazy(() => import("../components/NewsRagPanel"));
 
-// The Jobs / Budget / Time dashboard (job_agent, kept running by launchd on :5050) shown inside this
+// The Jobs / PhD·MSc·RA / Upcoming Interviews / Budget / Time dashboard (job_agent, kept running by launchd on :5050) shown inside this
 // one: its own page in embed mode, which drops its module switch and uses this palette.
 const AGENT_URL = (import.meta.env.VITE_JOB_AGENT_URL as string | undefined) ?? hostUrl(5050);
-type AgentModule = "jobs" | "budget" | "time";
-const AGENT_TABS: { id: AgentModule; label: string }[] = [
-    { id: "jobs", label: "🎯 Jobs" },
-    { id: "budget", label: "💰 Budget" },
-    { id: "time", label: "⏱ Time" },
+type AgentModule = "jobs" | "phd" | "interviews" | "papers" | "budget" | "time";
+const AGENT_TABS: { id: AgentModule; en: string; zh: string }[] = [
+    { id: "jobs", en: "🎯 Jobs", zh: "🎯 Jobs" },
+    { id: "phd", en: "🎓 PhD · MSc · RA", zh: "🎓 硕博 & RA" },
+    { id: "interviews", en: "📅 Interviews", zh: "📅 面试日程" },
+    { id: "papers", en: "📚 Paper Reading", zh: "📚 Paper Reading" },
+    { id: "budget", en: "💰 Budget", zh: "💰 Budget" },
+    { id: "time", en: "⏱ Time", zh: "⏱ Time" },
 ];
+
+const usePaperReadingSummary = (): { unread: number; skimmed: number; deep_read: number; total: number } => {
+    const [counts, setCounts] = React.useState({ unread: 0, skimmed: 0, deep_read: 0, total: 0 });
+    React.useEffect(() => {
+        const load = () =>
+            fetch(`${AGENT_URL}/api/paper-reading/tree`)
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) =>
+                    setCounts({
+                        unread: Number(d?.stats?.unread ?? 0),
+                        skimmed: Number(d?.stats?.skimmed ?? 0),
+                        deep_read: Number(d?.stats?.deep_read ?? 0),
+                        total: Number(d?.stats?.total ?? 0),
+                    })
+                )
+                .catch(() => setCounts({ unread: 0, skimmed: 0, deep_read: 0, total: 0 }));
+        load();
+        const t = window.setInterval(load, 5 * 60 * 1000);
+        return () => window.clearInterval(t);
+    }, []);
+    return counts;
+};
+
+const useUpcomingInterviewCount = (): { confirmed: number; expected: number } => {
+    const [counts, setCounts] = React.useState({ confirmed: 0, expected: 0 });
+    React.useEffect(() => {
+        const load = () =>
+            fetch(`${AGENT_URL}/api/upcoming-interviews`)
+                .then((r) => (r.ok ? r.json() : null))
+                .then((d) =>
+                    setCounts({
+                        confirmed: Number(d?.confirmed_count ?? 0),
+                        expected: Number(d?.expected_count ?? 0),
+                    })
+                )
+                .catch(() => setCounts({ confirmed: 0, expected: 0 }));
+        load();
+        const t = window.setInterval(load, 5 * 60 * 1000);
+        return () => window.clearInterval(t);
+    }, []);
+    return counts;
+};
 
 const tabStyle = (active: boolean): React.CSSProperties =>
     active ? {} : { background: "#262b31", borderColor: "#434b56", color: "#aeb4ba", fontWeight: 600 };
@@ -52,8 +97,10 @@ const Dashboard: React.FC = () => {
     const [reviewOpen, setReviewOpen] = React.useState(false);
     const username = localStorage.getItem("username");
     const kw = useKeywordSummary();
+    const upcomingInterviews = useUpcomingInterviewCount();
+    const paperReading = usePaperReadingSummary();
     type Tab = "holdings" | "smart" | "briefs" | "news_rag" | "tasks" | "keywords" | AgentModule;
-    const TABS: Tab[] = ["holdings", "smart", "briefs", "news_rag", "tasks", "keywords", "jobs", "budget", "time"];
+    const TABS: Tab[] = ["holdings", "smart", "briefs", "news_rag", "tasks", "keywords", "jobs", "phd", "interviews", "papers", "budget", "time"];
     // ?tab=briefs opens straight on a tab
     const [tab, setTab] = React.useState<Tab>(() => {
         const raw = (new URLSearchParams(window.location.search).get("tab") ?? "") as Tab;
@@ -63,6 +110,10 @@ const Dashboard: React.FC = () => {
     const [visited, setVisited] = React.useState<Set<AgentModule>>(() => new Set());
     React.useEffect(() => {
         if (AGENT_TABS.some((t) => t.id === tab)) setVisited((v) => (v.has(tab as AgentModule) ? v : new Set(v).add(tab as AgentModule)));
+        const u = new URL(window.location.href);
+        if (tab === "holdings") u.searchParams.delete("tab");
+        else u.searchParams.set("tab", tab);
+        window.history.replaceState(null, "", u);
     }, [tab]);
     const isAgent = AGENT_TABS.some((t) => t.id === tab);
 
@@ -148,7 +199,36 @@ const Dashboard: React.FC = () => {
                 </button>
                 <span style={{ width: 1, background: "#434b56", margin: "0 4px" }} />
                 {AGENT_TABS.map((t) => (
-                    <button key={t.id} onClick={() => setTab(t.id)} style={tabStyle(tab === t.id)}>{t.label}</button>
+                    <button key={t.id} onClick={() => setTab(t.id)} style={tabStyle(tab === t.id)}>
+                        {tr(lang, t.en, t.zh)}
+                        {t.id === "interviews" ? (
+                            <>
+                                <Badge
+                                    n={upcomingInterviews.confirmed}
+                                    color="#10b981"
+                                    title={tr(lang, "Confirmed interviews (Irish time)", "已确定面试（爱尔兰时间）")}
+                                />
+                                <Badge
+                                    n={upcomingInterviews.expected}
+                                    color="#f59e0b"
+                                    title={tr(lang, "Expected / tentative interviews", "预计 / 待约面试")}
+                                />
+                            </>
+                        ) : t.id === "papers" ? (
+                            <>
+                                <Badge
+                                    n={paperReading.skimmed + paperReading.deep_read}
+                                    color="#10b981"
+                                    title={`Read: ${paperReading.skimmed} skimmed · ${paperReading.deep_read} deep read`}
+                                />
+                                <Badge
+                                    n={paperReading.unread}
+                                    color="#60a5fa"
+                                    title={`Unread papers: ${paperReading.unread}`}
+                                />
+                            </>
+                        ) : null}
+                    </button>
                 ))}
             </div>
 
@@ -158,7 +238,7 @@ const Dashboard: React.FC = () => {
                 {ready && AGENT_TABS.filter((t) => visited.has(t.id)).map((t) => (
                     <iframe
                         key={t.id}
-                        title={t.label}
+                        title={tr(lang, t.en, t.zh)}
                         src={`${AGENT_URL}/?embed=1&module=${t.id}`}
                         style={{ display: tab === t.id ? "block" : "none", width: "100%", height: "calc(100vh - 150px)",
                                  border: "1px solid #434b56", borderRadius: 12, background: "#16191d" }}
