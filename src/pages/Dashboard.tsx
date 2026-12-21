@@ -240,7 +240,8 @@ const Dashboard: React.FC = () => {
                         key={t.id}
                         title={tr(lang, t.en, t.zh)}
                         src={`${AGENT_URL}/?embed=1&module=${t.id}`}
-                        style={{ display: tab === t.id ? "block" : "none", width: "100%", height: "calc(100vh - 150px)",
+                        style={{ display: tab === t.id ? "block" : "none", width: "100%",
+                                 height: t.id === "papers" ? "max(calc(100vh - 76px), 1080px)" : "calc(100vh - 150px)",
                                  border: "1px solid #434b56", borderRadius: 12, background: "#16191d" }}
                     />
                 ))}
