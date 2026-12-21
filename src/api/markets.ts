@@ -388,13 +388,27 @@ export interface Candle {
   partial?: boolean;
 }
 
+/** The 1D chart's fixed time axis: the whole trading day, from its overnight session at 21:00 ET the evening
+ * before to the end of after-hours (ET wall-clock encoded as UTC seconds, like intraday candle times). */
+export interface ChartAxis {
+  day: string;
+  start: number;
+  end: number;
+  sessions: { session: Session; start: number; end: number }[];
+}
+
 export interface ChartData {
   symbol: string;
   range: string;
+  /** Bar size: 1min, 5min, 30min, 1h or 1d. */
   interval: string;
   candles: Candle[];
   prev_close?: number | null;
+  axis?: ChartAxis | null;
+  /** An expired chart from the cache... */
   stale?: boolean;
+  /** ...with a refresh under way behind it: ask again shortly. */
+  refreshing?: boolean;
 }
 
 export type BriefKind = "asia_europe" | "us" | "outlook" | "flash";
@@ -518,8 +532,10 @@ const post = <T>(path: string, payload: unknown) =>
 export const fetchPortfolio = (force = false) => call<PortfolioState>(`/portfolio/state${force ? "?force=1" : ""}`);
 export const fetchAnalysts = (symbol: string, force = false) =>
   call<AnalystDetail>(`/analysts/${encodeURIComponent(symbol)}${force ? "?force=1" : ""}`);
-export const fetchChart = (symbol: string, range: string) =>
-  call<ChartData>(`/portfolio/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`);
+export const fetchChart = (symbol: string, range: string, interval?: string) =>
+  call<ChartData>(
+    `/portfolio/chart?symbol=${encodeURIComponent(symbol)}&range=${range}${interval ? `&interval=${interval}` : ""}`
+  );
 
 export interface SaveResult {
   id: number;

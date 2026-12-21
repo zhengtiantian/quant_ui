@@ -35,6 +35,23 @@ export const SESSION_LABEL: Record<string, string> = {
 export const SESSION_COLOR: Record<string, string> = {
   overnight: "#7fa6d9", pre: "#e3b177", regular: "#84d6a3", post: "#a17edd", closed: "#99a0a8",
 };
+/** The four trading sessions in a chart, in English and Chinese. */
+export const SESSION_NAME: Record<string, [string, string]> = {
+  overnight: ["Overnight", "夜盘"], pre: ["Pre-market", "盘前"], regular: ["Regular", "盘中"], post: ["After hours", "盘后"],
+};
+
+/** Minutes in a chart bar size such as 1min, 30min or 2h; null for daily bars. */
+export const intervalMinutes = (iv: string): number | null => {
+  const m = /^(\d+)(min|h)$/.exec(iv);
+  return m ? Number(m[1]) * (m[2] === "h" ? 60 : 1) : null;
+};
+
+/** A bar size for people, in English and Chinese. */
+export const intervalName = (iv: string): [string, string] => {
+  const m = intervalMinutes(iv);
+  if (m == null) return ["daily", "日线"];
+  return m < 60 ? [`${m}-min`, `${m} 分钟`] : [m === 60 ? "hourly" : `${m / 60}-hour`, `${m / 60} 小时`];
+};
 
 export const panel: React.CSSProperties = {
   background: "rgba(35,39,44,0.88)", border: "1px solid #434b56", borderRadius: 14,

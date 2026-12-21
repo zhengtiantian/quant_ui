@@ -1,7 +1,7 @@
 import React from "react";
 import { tr, useLang } from "../../lang";
 import { fetchChart } from "../../api/markets";
-import type { ChartData, Holding, PortfolioState, WatchItem } from "../../api/markets";
+import type { Candle, ChartData, Holding, PortfolioState, WatchItem } from "../../api/markets";
 import PriceChart from "./PriceChart";
 import {
   SESSION_COLOR,
@@ -9,6 +9,8 @@ import {
   color,
   ghostButton,
   iconButton,
+  intervalMinutes,
+  intervalName,
   muted,
   panel,
   panelHead,
@@ -20,14 +22,71 @@ import {
   usd,
 } from "./format";
 
-const RANGES: [string, string][] = [
-  ["1d", "1D (5 min)"],
-  ["1m", "1M"],
-  ["3m", "3M"],
-  ["6m", "6M"],
-  ["1y", "1Y"],
-  ["5y", "5Y"],
+// Each range with the finest bars CNBC keeps for it (2026-12-21): 1-minute bars go back ~30 days and
+// hourly ones ~3 months, so 6M and longer stay daily.
+const RANGES: { key: string; label: string; interval: string }[] = [
+  { key: "1d", label: "1D", interval: "1min" },
+  { key: "1w", label: "1W", interval: "5min" },
+  { key: "1m", label: "1M", interval: "30min" },
+  { key: "3m", label: "3M", interval: "1h" },
+  { key: "6m", label: "6M", interval: "1d" },
+  { key: "1y", label: "1Y", interval: "1d" },
+  { key: "5y", label: "5Y", interval: "1d" },
 ];
+const rangeSpec = (key: string) => RANGES.find((r) => r.key === key) ?? RANGES[0];
+
+// Charts already fetched on this page, so reopening a stock or going back to a range draws at once while
+// the server is asked again; the other ranges are fetched one by one behind the one shown.
+const MEMO_MAX = 150;
+const PREFETCH_FRESH_MS = 60_000;
+const POLL_MS = 1500;
+const POLL_MAX = 8;
+const chartMemo = new Map<string, { data: ChartData; at: number }>();
+const memoKey = (symbol: string, range: string) => `${symbol}|${range}`;
+const remember = (symbol: string, range: string, data: ChartData) => {
+  const k = memoKey(symbol, range);
+  chartMemo.delete(k);
+  chartMemo.set(k, { data, at: Date.now() });
+  if (chartMemo.size > MEMO_MAX) chartMemo.delete(chartMemo.keys().next().value as string);
+};
+
+// Candles narrower than ~2.5 px cannot be read: in candle view intraday bars are merged into the first of
+// these sizes that leaves at most MAX_CANDLES, never across a session. The line keeps every bar.
+const MAX_CANDLES = 280;
+const MERGE_MINUTES = [5, 15, 30, 60, 120, 240];
+const mergeBars = (candles: Candle[], minutes: number): Candle[] => {
+  const step = minutes * 60;
+  const out: Candle[] = [];
+  for (const c of candles) {
+    const t = c.time as number;
+    const b = t - (t % step);
+    const prev = out[out.length - 1];
+    if (prev && prev.session === c.session && prev.time === b) {
+      prev.high = Math.max(prev.high, c.high);
+      prev.low = Math.min(prev.low, c.low);
+      prev.close = c.close;
+      prev.volume += c.volume;
+    } else {
+      // a session that starts inside the bucket (09:30 in an hourly one) starts its own candle there
+      out.push({ ...c, time: prev && prev.time === b ? t : b });
+    }
+  }
+  return out;
+};
+const forCandles = (data: ChartData): { candles: Candle[]; interval: string } => {
+  const base = intervalMinutes(data.interval);
+  if (base == null) return { candles: data.candles, interval: data.interval };
+  // On the 1D chart the count is of the whole day, so candles do not narrow as the day goes on.
+  const fits = (m: number, merged: Candle[]) =>
+    (data.axis ? (data.axis.end - data.axis.start) / 60 / m : merged.length) <= MAX_CANDLES;
+  if (fits(base, data.candles)) return { candles: data.candles, interval: data.interval };
+  let best = { candles: data.candles, interval: data.interval };
+  for (const m of MERGE_MINUTES.filter((m) => m > base)) {
+    best = { candles: mergeBars(data.candles, m), interval: m < 60 ? `${m}min` : `${m / 60}h` };
+    if (fits(m, best.candles)) break;
+  }
+  return best;
+};
 
 const prefStore = {
   get: (k: string, d: string) => {
@@ -63,15 +122,51 @@ export const PriceChartModal: React.FC<{
 
   React.useEffect(() => {
     let live = true;
-    setData(null);
+    let timer: number | undefined;
+    let polls = 0;
+    let prefetching = false;
+    const spec = rangeSpec(range);
+    const memo = chartMemo.get(memoKey(symbol, spec.key));
+    setData(memo?.data ?? null);
     setError(null);
-    fetchChart(symbol, range)
-      .then((d) => live && setData(d))
-      .catch((e) => live && setError((e as Error).message));
+    const prefetch = async () => {
+      if (prefetching) return;
+      prefetching = true;
+      for (const r of RANGES) {
+        const m = chartMemo.get(memoKey(symbol, r.key));
+        if (!live) return;
+        if (r.key === spec.key || (m && Date.now() - m.at < PREFETCH_FRESH_MS)) continue;
+        try {
+          remember(symbol, r.key, await fetchChart(symbol, r.key, r.interval));
+        } catch {
+          /* fetched again when picked */
+        }
+      }
+    };
+    const load = () =>
+      fetchChart(symbol, spec.key, spec.interval)
+        .then((d) => {
+          if (!live) return;
+          remember(symbol, spec.key, d);
+          setData(d);
+          // an expired chart came back while the server refreshes it: ask again shortly
+          if (d.refreshing && polls < POLL_MAX) {
+            polls += 1;
+            timer = window.setTimeout(load, POLL_MS);
+          }
+          void prefetch();
+        })
+        .catch((e) => {
+          if (live && !chartMemo.has(memoKey(symbol, spec.key))) setError((e as Error).message);
+        });
+    load();
     return () => {
       live = false;
+      window.clearTimeout(timer);
     };
   }, [symbol, range]);
+  const shown = data ? (type === "candle" ? forCandles(data) : { candles: data.candles, interval: data.interval }) : null;
+  const ivName = (iv: string) => tr(lang, intervalName(iv)[0], intervalName(iv)[1]);
 
   React.useEffect(() => {
     const esc = (e: KeyboardEvent) => {
@@ -153,16 +248,17 @@ export const PriceChartModal: React.FC<{
           ) : null}
         </div>
         <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
-          {RANGES.map(([k, l]) => (
+          {RANGES.map((r) => (
             <button
-              key={k}
-              style={seg(k === range)}
+              key={r.key}
+              style={seg(r.key === range)}
+              title={tr(lang, `${intervalName(r.interval)[0]} bars`, `${intervalName(r.interval)[1]} K 线`)}
               onClick={() => {
-                setRange(k);
-                prefStore.set("pfChartRange", k);
+                setRange(r.key);
+                prefStore.set("pfChartRange", r.key);
               }}
             >
-              {l}
+              {r.label}
             </button>
           ))}
           <span style={{ width: 12 }} />
@@ -178,20 +274,34 @@ export const PriceChartModal: React.FC<{
               {k === "line" ? "Line" : "Candles"}
             </button>
           ))}
+          {shown ? (
+            <span style={{ ...muted, fontSize: 12, alignSelf: "center", marginLeft: 6 }}>
+              {shown.interval !== data!.interval
+                ? tr(lang, `${ivName(shown.interval)} candles (line: ${ivName(data!.interval)})`,
+                           `${ivName(shown.interval)}蜡烛（折线：${ivName(data!.interval)}）`)
+                : tr(lang, `${ivName(shown.interval)} bars`, `${ivName(shown.interval)} K 线`)}
+              {data?.refreshing ? tr(lang, " · updating…", " · 更新中…") : ""}
+            </span>
+          ) : null}
         </div>
         {error ? (
           <div style={{ color: "#d88383", padding: 30 }}>{error}</div>
-        ) : !data ? (
-          <div style={{ ...muted, padding: 40 }}>⏳ Loading chart…</div>
+        ) : !data || !shown ? (
+          <div style={{ ...muted, padding: 40 }}>⏳ {tr(lang, "Loading chart…", "图表加载中…")}</div>
         ) : (
           <PriceChart
-            candles={data.candles}
+            candles={shown.candles}
             type={type}
             prevClose={range === "1d" ? data.prev_close : null}
-            intraday={range === "1d"}
+            interval={shown.interval}
+            axis={range === "1d" ? data.axis : null}
           />
         )}
-        {data?.stale ? <div style={muted}>Nasdaq did not answer; showing the last stored chart.</div> : null}
+        {data?.stale && !data.refreshing ? (
+          <div style={muted}>
+            {tr(lang, "The data source did not answer; showing the last stored chart.", "数据源没有响应，显示的是上次保存的图表。")}
+          </div>
+        ) : null}
         {held ? (
           <div style={{ display: "flex", gap: 18, flexWrap: "wrap", marginTop: 8, fontSize: 13.5 }}>
             <span>
