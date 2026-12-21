@@ -11,7 +11,11 @@ import type { Candle, ChartAxis } from "../../api/markets";
 import { tr, useLang } from "../../lang";
 import { DOWN, SESSION_COLOR, SESSION_NAME, UP, intervalMinutes, num, volumeText } from "./format";
 
-const W = 760;
+// The chart takes its box's width (the window follows the browser's width since 2026-12-21) at a fixed
+// height, so a wide window gives a wider chart, not a taller one.
+const DEFAULT_W = 760;
+const MIN_W = 420;
+const TICK_PX = 120;        // about one time label per this many pixels
 const PAD = { l: 8, r: 58, t: 10, b: 24 };
 const PRICE_H = 266;
 const GAP = 12;
@@ -50,7 +54,17 @@ const PriceChart: React.FC<{
 }> = ({ candles, type, prevClose, interval, axis }) => {
   const [lang] = useLang();
   const [hover, setHover] = React.useState<number | null>(null);
-  if (!candles.length) return <div style={{ padding: 40, color: "#99a0a8" }}>No data</div>;
+  const [box, setBox] = React.useState<HTMLDivElement | null>(null);
+  const [W, setW] = React.useState(DEFAULT_W);
+  React.useLayoutEffect(() => {
+    if (!box) return;
+    const fit = () => setW(Math.max(MIN_W, Math.round(box.clientWidth)));
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [box]);
+  if (!candles.length) return <div ref={setBox} style={{ padding: 40, color: "#99a0a8" }}>No data</div>;
   const name = (s: string) => (SESSION_NAME[s] ? tr(lang, SESSION_NAME[s][0], SESSION_NAME[s][1]) : s);
   const barMin = intervalMinutes(interval);
   const intraday = barMin != null;
@@ -96,23 +110,25 @@ const PriceChart: React.FC<{
     });
   }
 
-  // Time labels: the 1D chart's session boundaries; the first bar of each trading day (at most six
-  // labelled, with a faint line between days up to ten); six dates on daily charts.
+  // Time labels: the 1D chart's session boundaries; the first bar of each trading day (one label per
+  // TICK_PX or so, with a faint line between days up to ten); as many evenly spaced dates on daily charts.
+  const maxLabels = Math.max(6, Math.floor(W / TICK_PX));
   let xTicks: Tick[] = [];
   let dayLines: number[] = [];
   if (timed) {
     const pts = [axis!.sessions[0].start, ...axis!.sessions.map((s) => s.end)];
     xTicks = pts.map((t, k) => ({ x: tx(t), text: hhmm(t), anchor: k === 0 ? "start" : k === pts.length - 1 ? "end" : "middle" }));
   } else if (intraday) {
-    const every = Math.ceil(starts.length / 6);
+    const every = Math.ceil(starts.length / maxLabels);
     xTicks = starts.filter((_, k) => k % every === 0 && PAD.l + step * starts[k] < W - PAD.r - 36)
       .map((i) => ({ x: PAD.l + step * i, text: tradingDay(candles[i].time as number), anchor: "start" }));
     if (starts.length <= 10) dayLines = starts.slice(1).map((i) => PAD.l + step * i);
   } else {
     const long = n > 300;
-    xTicks = Array.from({ length: 6 }, (_, k) => Math.round((n - 1) * k / 5)).map((i, k) => {
+    const idx = [...new Set(Array.from({ length: maxLabels }, (_, k) => Math.round((n - 1) * k / (maxLabels - 1))))];
+    xTicks = idx.map((i, k) => {
       const t = String(candles[i].time);
-      return { x: x(i), text: long ? t.slice(0, 7) : t.slice(5), anchor: k === 0 ? "start" : k === 5 ? "end" : "middle" };
+      return { x: x(i), text: long ? t.slice(0, 7) : t.slice(5), anchor: k === 0 ? "start" : k === idx.length - 1 ? "end" : "middle" };
     });
   }
 
@@ -159,7 +175,7 @@ const PriceChart: React.FC<{
     typeof c.time === "string" ? c.time : timed ? hhmm(c.time) : `${mmdd(c.time)} ${hhmm(c.time)}`;
 
   return (
-    <div style={{ position: "relative" }}>
+    <div ref={setBox} style={{ position: "relative" }}>
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" onMouseMove={onMove} onMouseLeave={() => setHover(null)}
            style={{ display: "block", fontFamily: "inherit" }}>
         {bands.map((b) => {

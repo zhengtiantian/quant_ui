@@ -50,9 +50,10 @@ const remember = (symbol: string, range: string, data: ChartData) => {
   if (chartMemo.size > MEMO_MAX) chartMemo.delete(chartMemo.keys().next().value as string);
 };
 
-// Candles narrower than ~2.5 px cannot be read: in candle view intraday bars are merged into the first of
-// these sizes that leaves at most MAX_CANDLES, never across a session. The line keeps every bar.
-const MAX_CANDLES = 280;
+// Candles narrower than MIN_CANDLE_PX cannot be read: in candle view intraday bars are merged into the
+// first of these sizes that leaves room for each, never across a session. The line keeps every bar.
+const MIN_CANDLE_PX = 2.5;
+const CHART_SIDE_PX = 124;  // window margins, panel padding and the chart's own margins and price labels
 const MERGE_MINUTES = [5, 15, 30, 60, 120, 240];
 const mergeBars = (candles: Candle[], minutes: number): Candle[] => {
   const step = minutes * 60;
@@ -73,12 +74,12 @@ const mergeBars = (candles: Candle[], minutes: number): Candle[] => {
   }
   return out;
 };
-const forCandles = (data: ChartData): { candles: Candle[]; interval: string } => {
+const forCandles = (data: ChartData, maxCandles: number): { candles: Candle[]; interval: string } => {
   const base = intervalMinutes(data.interval);
   if (base == null) return { candles: data.candles, interval: data.interval };
   // On the 1D chart the count is of the whole day, so candles do not narrow as the day goes on.
   const fits = (m: number, merged: Candle[]) =>
-    (data.axis ? (data.axis.end - data.axis.start) / 60 / m : merged.length) <= MAX_CANDLES;
+    (data.axis ? (data.axis.end - data.axis.start) / 60 / m : merged.length) <= maxCandles;
   if (fits(base, data.candles)) return { candles: data.candles, interval: data.interval };
   let best = { candles: data.candles, interval: data.interval };
   for (const m of MERGE_MINUTES.filter((m) => m > base)) {
@@ -118,6 +119,12 @@ export const PriceChartModal: React.FC<{
     prefStore.get("pfChartType", "line") === "candle" ? "candle" : "line"
   );
   const [data, setData] = React.useState<ChartData | null>(null);
+  const [winWidth, setWinWidth] = React.useState(() => window.innerWidth);
+  React.useEffect(() => {
+    const onResize = () => setWinWidth(window.innerWidth);
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
   const [error, setError] = React.useState<string | null>(null);
 
   React.useEffect(() => {
@@ -165,7 +172,10 @@ export const PriceChartModal: React.FC<{
       window.clearTimeout(timer);
     };
   }, [symbol, range]);
-  const shown = data ? (type === "candle" ? forCandles(data) : { candles: data.candles, interval: data.interval }) : null;
+  const maxCandles = Math.max(120, Math.floor((winWidth - CHART_SIDE_PX) / MIN_CANDLE_PX));
+  const shown = data
+    ? type === "candle" ? forCandles(data, maxCandles) : { candles: data.candles, interval: data.interval }
+    : null;
   const ivName = (iv: string) => tr(lang, intervalName(iv)[0], intervalName(iv)[1]);
 
   React.useEffect(() => {
@@ -203,7 +213,9 @@ export const PriceChartModal: React.FC<{
         zIndex: 50,
       }}
     >
-      <div style={{ ...panel, width: "min(860px, 96vw)", marginBottom: 0 }}>
+      {/* as wide as the browser, a little margin each side */}
+      <div style={{ ...panel, width: "calc(100vw - 24px)", maxHeight: "calc(100vh - 24px)", overflowY: "auto",
+                    boxSizing: "border-box", marginBottom: 0 }}>
         <div style={panelHead}>
           <div>
             <span style={{ fontSize: 20, fontWeight: 800 }}>{symbol}</span>{" "}
