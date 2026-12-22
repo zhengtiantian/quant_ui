@@ -383,7 +383,8 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
-  volume: number;
+  /** null: not known (an after-hours bar the quote's per-minute readings do not cover). */
+  volume: number | null;
   session?: Session;
   partial?: boolean;
 }
@@ -409,6 +410,10 @@ export interface ChartData {
   stale?: boolean;
   /** ...with a refresh under way behind it: ask again shortly. */
   refreshing?: boolean;
+  /** 1D: each session's volume where known (extended sessions from the quote's per-minute readings). */
+  session_volume?: Partial<Record<Session, number>>;
+  /** Some after-hours bars have no volume: CNBC's own after-hours figures carry junk prints. */
+  post_volume_unknown?: boolean;
 }
 
 export type BriefKind = "asia_europe" | "us" | "outlook" | "flash";
@@ -532,9 +537,10 @@ const post = <T>(path: string, payload: unknown) =>
 export const fetchPortfolio = (force = false) => call<PortfolioState>(`/portfolio/state${force ? "?force=1" : ""}`);
 export const fetchAnalysts = (symbol: string, force = false) =>
   call<AnalystDetail>(`/analysts/${encodeURIComponent(symbol)}${force ? "?force=1" : ""}`);
-export const fetchChart = (symbol: string, range: string, interval?: string) =>
+/** prefetch: a range fetched ahead; the server never lets its refresh hold up the chart being looked at. */
+export const fetchChart = (symbol: string, range: string, interval?: string, prefetch = false) =>
   call<ChartData>(
-    `/portfolio/chart?symbol=${encodeURIComponent(symbol)}&range=${range}${interval ? `&interval=${interval}` : ""}`
+    `/portfolio/chart?symbol=${encodeURIComponent(symbol)}&range=${range}${interval ? `&interval=${interval}` : ""}${prefetch ? "&prefetch=1" : ""}`
   );
 
 export interface SaveResult {

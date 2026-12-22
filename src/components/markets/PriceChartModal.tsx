@@ -40,7 +40,9 @@ const rangeSpec = (key: string) => RANGES.find((r) => r.key === key) ?? RANGES[0
 const MEMO_MAX = 150;
 const PREFETCH_FRESH_MS = 60_000;
 const POLL_MS = 1500;
-const POLL_MAX = 8;
+const POLL_MAX = 20;          // wait up to 30 s for a refresh under way
+const LIVE_MS = 60_000;       // an open chart is fetched again this often while the page is in view
+const LIVE_CHECK_MS = 15_000;
 const chartMemo = new Map<string, { data: ChartData; at: number }>();
 const memoKey = (symbol: string, range: string) => `${symbol}|${range}`;
 const remember = (symbol: string, range: string, data: ChartData) => {
@@ -66,7 +68,7 @@ const mergeBars = (candles: Candle[], minutes: number): Candle[] => {
       prev.high = Math.max(prev.high, c.high);
       prev.low = Math.min(prev.low, c.low);
       prev.close = c.close;
-      prev.volume += c.volume;
+      prev.volume = prev.volume == null || c.volume == null ? null : prev.volume + c.volume;
     } else {
       // a session that starts inside the bucket (09:30 in an hourly one) starts its own candle there
       out.push({ ...c, time: prev && prev.time === b ? t : b });
@@ -132,6 +134,7 @@ export const PriceChartModal: React.FC<{
     let timer: number | undefined;
     let polls = 0;
     let prefetching = false;
+    let lastLoad = 0;
     const spec = rangeSpec(range);
     const memo = chartMemo.get(memoKey(symbol, spec.key));
     setData(memo?.data ?? null);
@@ -144,32 +147,43 @@ export const PriceChartModal: React.FC<{
         if (!live) return;
         if (r.key === spec.key || (m && Date.now() - m.at < PREFETCH_FRESH_MS)) continue;
         try {
-          remember(symbol, r.key, await fetchChart(symbol, r.key, r.interval));
+          remember(symbol, r.key, await fetchChart(symbol, r.key, r.interval, true));
         } catch {
           /* fetched again when picked */
         }
       }
     };
-    const load = () =>
-      fetchChart(symbol, spec.key, spec.interval)
+    const load = (): Promise<void> => {
+      lastLoad = Date.now();
+      return fetchChart(symbol, spec.key, spec.interval)
         .then((d) => {
           if (!live) return;
           remember(symbol, spec.key, d);
           setData(d);
+          window.clearTimeout(timer);
           // an expired chart came back while the server refreshes it: ask again shortly
           if (d.refreshing && polls < POLL_MAX) {
             polls += 1;
             timer = window.setTimeout(load, POLL_MS);
+          } else {
+            polls = 0;
           }
           void prefetch();
         })
         .catch((e) => {
           if (live && !chartMemo.has(memoKey(symbol, spec.key))) setError((e as Error).message);
         });
-    load();
+    };
+    void load();
+    // An open chart keeps up with the market (2026-12-22: one opened before the open stayed on pre-market);
+    // nothing is fetched while the page is out of view, and coming back fetches within LIVE_CHECK_MS.
+    const liveTimer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && Date.now() - lastLoad >= LIVE_MS) void load();
+    }, LIVE_CHECK_MS);
     return () => {
       live = false;
       window.clearTimeout(timer);
+      window.clearInterval(liveTimer);
     };
   }, [symbol, range]);
   const maxCandles = Math.max(120, Math.floor((winWidth - CHART_SIDE_PX) / MIN_CANDLE_PX));
@@ -307,6 +321,8 @@ export const PriceChartModal: React.FC<{
             prevClose={range === "1d" ? data.prev_close : null}
             interval={shown.interval}
             axis={range === "1d" ? data.axis : null}
+            sessionVolume={range === "1d" ? data.session_volume : null}
+            postVolumeUnknown={!!data.post_volume_unknown}
           />
         )}
         {data?.stale && !data.refreshing ? (

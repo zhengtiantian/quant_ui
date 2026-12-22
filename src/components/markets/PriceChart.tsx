@@ -51,7 +51,11 @@ const PriceChart: React.FC<{
   interval: string;
   /** The 1D chart's whole-day axis; without it bars sit side by side. */
   axis?: ChartAxis | null;
-}> = ({ candles, type, prevClose, interval, axis }) => {
+  /** 1D: each session's volume where known, shown in its band. */
+  sessionVolume?: Partial<Record<string, number>> | null;
+  /** Some after-hours bars have no volume (see ChartData.post_volume_unknown). */
+  postVolumeUnknown?: boolean;
+}> = ({ candles, type, prevClose, interval, axis, sessionVolume, postVolumeUnknown }) => {
   const [lang] = useLang();
   const [hover, setHover] = React.useState<number | null>(null);
   const [box, setBox] = React.useState<HTMLDivElement | null>(null);
@@ -133,17 +137,13 @@ const PriceChart: React.FC<{
   }
 
   // Volume: bars against what most bars reach. One bar more than CLIP times the next (the 16:00 closing
-  // auction) would flatten all the others: the scale then follows the second largest. CNBC's after-hours
-  // bars carry volumes no trading explains (2026-12-21: a large-cap's 16:00 minute showed six times the
-  // shares of its whole regular session; a quarter of the bars on a 30-minute chart), so on intraday charts the
-  // scale is set by the other sessions, and it stops at VOL_CAP times the 90th percentile. A taller bar is
-  // cut at the top, marked, with its full figure in the tooltip. A bar takes its candle's colour; on the
-  // line chart, where no candles are drawn, it is coloured by the close against the bar before.
-  const vols = candles.map((c) => c.volume || 0);
-  const scaled = intraday && candles.some((c) => c.session !== "post" && c.volume > 0)
-    ? candles.filter((c) => c.session !== "post").map((c) => c.volume || 0)
-    : vols;
-  const sorted = scaled.filter((v) => v > 0).sort((a, b) => a - b);
+  // auction) would flatten all the others: the scale then follows the second largest, and it stops at
+  // VOL_CAP times the 90th percentile. A taller bar is cut at the top, marked, with its full figure in the
+  // tooltip. Extended-hours volume comes from the quote's per-minute readings since 2026-12-21 (CNBC's own
+  // after-hours bars carry junk prints); an after-hours bar they do not cover has none and is not drawn.
+  // A bar takes its candle's colour; on the line chart, where no candles are drawn, it is coloured by the
+  // close against the bar before.
+  const sorted = candles.map((c) => c.volume || 0).filter((v) => v > 0).sort((a, b) => a - b);
   const top1 = sorted[sorted.length - 1] ?? 0, top2 = sorted[sorted.length - 2] ?? 0;
   const p90 = sorted.length ? sorted[Math.floor(0.9 * (sorted.length - 1))] : 0;
   const maxVol = Math.min(top2 > 0 && top1 > CLIP * top2 ? top2 * 1.1 : top1, p90 > 0 ? VOL_CAP * p90 : Infinity);
@@ -189,6 +189,8 @@ const PriceChart: React.FC<{
               {timed && b.x1 - b.x0 > 40 ? (
                 <text x={(b.x0 + b.x1) / 2} y={PAD.t + 13} fontSize={11} fill={col} textAnchor="middle" opacity={0.95}>
                   {name(b.session)}
+                  {sessionVolume?.[b.session] != null && b.x1 - b.x0 > 110
+                    ? ` · ${volumeText(sessionVolume[b.session])}` : ""}
                 </text>
               ) : null}
             </g>
@@ -231,7 +233,7 @@ const PriceChart: React.FC<{
         <line x1={PAD.l} x2={W - PAD.r} y1={VOL_TOP} y2={VOL_TOP} stroke="#4b545f" strokeWidth={0.5} strokeDasharray="2 3" />
         <text x={W - PAD.r + 6} y={VOL_TOP + 8} fontSize={11} fill="#99a0a8">{volumeText(maxVol)}</text>
         <text x={W - PAD.r + 6} y={VOL_TOP + VOL_H} fontSize={11} fill="#99a0a8">{tr(lang, "Vol", "成交量")}</text>
-        {candles.map((c, i) => (c.volume ? (
+        {candles.map((c, i) => (c.volume != null && c.volume > 0 ? (
           <g key={`v${i}`}>
             <rect x={x(i) - bw / 2} width={bw} y={vy(c.volume)} height={Math.max(0.5, VOL_TOP + VOL_H - vy(c.volume))}
                   fill={barUp(i) ? UP : DOWN} opacity={c.partial ? 0.3 : hover === i ? 0.95 : 0.6} />
@@ -249,13 +251,13 @@ const PriceChart: React.FC<{
             <span style={{ color: SESSION_COLOR[h.session] }}>{` · ${name(h.session)}`}</span>
           ) : null}
           {type === "line" ? ` · ${num(h.close)}` : ` · O ${num(h.open)} H ${num(h.high)} L ${num(h.low)} C ${num(h.close)}`}
-          {` · ${tr(lang, "Vol", "量")} ${volumeText(h.volume)}`}
+          {` · ${tr(lang, "Vol", "量")} ${h.volume == null ? tr(lang, "not recorded", "无记录") : volumeText(h.volume)}`}
           {h.partial ? tr(lang, " · today so far", " · 今日至今") : ""}
         </div>
       ) : null}
-      {banded ? (
+      {banded || postVolumeUnknown ? (
         <div style={{ display: "flex", gap: 14, flexWrap: "wrap", alignItems: "center", fontSize: 12, color: "#99a0a8", marginTop: 2 }}>
-          {SESSIONS.map((s) => (
+          {(banded ? SESSIONS : []).map((s) => (
             <span key={s} style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
               <i style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: SESSION_COLOR[s], opacity: 0.85 }} />
               {name(s)}
@@ -265,6 +267,12 @@ const PriceChart: React.FC<{
             <span>
               {tr(lang, `ET · ${axis!.day} · from ${hhmm(axis!.start)} the evening before to ${hhmm(axis!.end)}`,
                         `美东时间 · ${axis!.day} · 前一晚 ${hhmm(axis!.start)} 至当天 ${hhmm(axis!.end)}`)}
+            </span>
+          ) : null}
+          {postVolumeUnknown ? (
+            <span>
+              {tr(lang, "After-hours volume only where the live quote was recorded (CNBC's minute figures are wrong)",
+                        "盘后成交量只画有实时报价记录的时段（CNBC 的分钟数据不准）")}
             </span>
           ) : null}
         </div>
