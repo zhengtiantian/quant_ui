@@ -603,8 +603,6 @@ const Holdings: React.FC = () => {
         ) : <div style={muted}>No holdings.</div>}
       </div>
 
-      <HintScores />
-
       <div style={panel}>
         <div style={panelHead}><div style={panelTitle}>👀 Watchlist · {s.watchlist.length}</div><span style={muted}>Stocks you follow without holding · click 🔭 Events to open upcoming catalysts modal</span></div>
         {s.watchlist.length ? (
@@ -712,6 +710,8 @@ const Holdings: React.FC = () => {
           </table>
         </details>
       ) : null}
+
+      <HintScores />
 
       {form ? <TradeModal initial={form} state={s} onClose={() => setForm(null)}
                           onSaved={(st, msg, err) => { apply(st); setForm(null); flash(msg, err); void load(); void refreshDailyAction(true); }} /> : null}
