@@ -7,10 +7,12 @@ import { PortfolioReviewDrawer } from "../components/markets/PortfolioReviewDraw
 import { hostUrl, signOut, useSession } from "../auth";
 import { fetchKeywordSummary } from "../api/markets";
 import type { KeywordSummary } from "../api/markets";
+import { fetchStockWatch } from "../api/stockWatch";
 
 const SmartMoney = lazy(() => import("./SmartMoney"));
 const Briefs = lazy(() => import("./Briefs"));
 const Keywords = lazy(() => import("./Keywords"));
+const StockWatch = lazy(() => import("./StockWatch"));
 const TaskMonitorPanel = lazy(() => import("../components/TaskMonitorPanel"));
 const NewsRagPanel = lazy(() => import("../components/NewsRagPanel"));
 
@@ -85,6 +87,18 @@ const useKeywordSummary = (): KeywordSummary | null => {
     return s;
 };
 
+// The Stock Watch tab's badge: how many watched products are for sale in a wanted condition
+const useStockCount = (): number => {
+    const [n, setN] = React.useState(0);
+    React.useEffect(() => {
+        const load = () => fetchStockWatch().then((d) => setN(d.targets.filter((t) => t.status === "in_stock").length)).catch(() => setN(0));
+        load();
+        const t = window.setInterval(load, 10 * 60 * 1000);
+        return () => window.clearInterval(t);
+    }, []);
+    return n;
+};
+
 const Badge: React.FC<{ n: number; color: string; title: string }> = ({ n, color, title }) =>
     n > 0 ? (
         <span title={title} style={{ marginLeft: 6, padding: "0 6px", borderRadius: 9, fontSize: 11.5, fontWeight: 700,
@@ -97,10 +111,11 @@ const Dashboard: React.FC = () => {
     const [reviewOpen, setReviewOpen] = React.useState(false);
     const username = localStorage.getItem("username");
     const kw = useKeywordSummary();
+    const inStock = useStockCount();
     const upcomingInterviews = useUpcomingInterviewCount();
     const paperReading = usePaperReadingSummary();
-    type Tab = "holdings" | "smart" | "briefs" | "news_rag" | "tasks" | "keywords" | AgentModule;
-    const TABS: Tab[] = ["holdings", "smart", "briefs", "news_rag", "tasks", "keywords", "jobs", "phd", "interviews", "papers", "budget", "time"];
+    type Tab = "holdings" | "smart" | "briefs" | "news_rag" | "tasks" | "keywords" | "stock" | AgentModule;
+    const TABS: Tab[] = ["holdings", "smart", "briefs", "news_rag", "tasks", "keywords", "jobs", "phd", "interviews", "papers", "budget", "time", "stock"];
     // ?tab=briefs opens straight on a tab
     const [tab, setTab] = React.useState<Tab>(() => {
         const raw = (new URLSearchParams(window.location.search).get("tab") ?? "") as Tab;
@@ -230,6 +245,10 @@ const Dashboard: React.FC = () => {
                         ) : null}
                     </button>
                 ))}
+                <button onClick={() => setTab("stock")} style={tabStyle(tab === "stock")}>
+                    🛒 {tr(lang, "Stock Watch", "供货监控")}
+                    <Badge n={inStock} color="#10b981" title={tr(lang, "Watched products in stock", "有货的监控商品数")} />
+                </button>
             </div>
 
             {/* Main */}
@@ -257,6 +276,8 @@ const Dashboard: React.FC = () => {
                             <NewsRagPanel />
                         ) : tab === "keywords" ? (
                             <Keywords />
+                        ) : tab === "stock" ? (
+                            <StockWatch />
                         ) : (
                             <TaskMonitorPanel />
                         )}

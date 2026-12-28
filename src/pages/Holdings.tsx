@@ -120,6 +120,10 @@ const TradeModal: React.FC<{
   const price = parseFloat(f.price);
   const shares = byAmount ? parseFloat(f.amount) / price : parseFloat(f.quantity);
   const held = state.holdings.find((h) => h.symbol === f.symbol.trim().toUpperCase());
+  const [lang] = useLang();
+  // "Sell all" fills in every share held (new sales only: an edited sale is already counted in `held`)
+  const canSellAll = f.id == null && f.side === "sell" && held != null && held.quantity > 0;
+  const sellAll = () => setF((p) => ({ ...p, entry_mode: "quantity", quantity: String(held!.quantity) }));
   let preview: React.ReactNode = null;
   if (trade && price > 0 && shares > 0) {
     const profit = f.id == null && f.side === "sell" && held ? shares * (price - held.avg_cost) - (parseFloat(f.fee) || 0) : null;
@@ -178,6 +182,12 @@ const TradeModal: React.FC<{
             <span>Enter by</span>
             <label><input type="radio" checked={f.entry_mode === "quantity"} onChange={() => set("entry_mode", "quantity")} /> Shares</label>
             <label><input type="radio" checked={f.entry_mode === "amount"} onChange={() => set("entry_mode", "amount")} /> Amount spent</label>
+            {canSellAll ? (
+              <button type="button" style={{ ...ghostButton, padding: "3px 10px", marginLeft: "auto" }} onClick={sellAll}
+                      title={tr(lang, `Fill in all ${qty(held!.quantity)} shares held`, `填入持有的全部 ${qty(held!.quantity)} 股`)}>
+                {tr(lang, "Sell all", "全部卖出")}
+              </button>
+            ) : null}
           </div>
         ) : null}
         {trade && !byAmount ? (
