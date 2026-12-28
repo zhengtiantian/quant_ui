@@ -441,6 +441,8 @@ const Holdings: React.FC = () => {
 
   return (
     <div>
+      <MarketWeatherBanner portfolio={portfolioRisk} />
+
       <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap", marginBottom: 12 }}>
         <span style={pill(SESSION_COLOR[s.session] || "#99a0a8")}>US market · {SESSION_LABEL[s.session] || s.session}</span>
         <span style={muted}>ET {s.us_time} · {s.refresh_seconds ? (s.watch_refresh_seconds && s.watch_refresh_seconds !== s.refresh_seconds
@@ -491,8 +493,6 @@ const Holdings: React.FC = () => {
                {" · "}{t.ref_basis === "post_close" ? "vs prev after-hours close" : t.ref_basis === "mixed" ? "vs prev after-hours close (some vs prev close)" : "vs prev close"}</>} />
         <CashKpi cash={s.cash ?? 0} onSaved={(st) => { apply(st); flash("Cash saved"); void refreshDailyAction(true); }} onError={(m) => flash(m, true)} />
       </div>
-
-      <MarketWeatherBanner portfolio={portfolioRisk} />
 
       <CatalystsPanel
         holdings={s.holdings}
