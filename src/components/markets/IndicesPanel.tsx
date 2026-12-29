@@ -6,6 +6,10 @@ import { fetchIndices, setIndexShown } from "../../api/markets";
 import type { IndexItem, IndicesState } from "../../api/markets";
 import { tr, useLang } from "../../lang";
 import { cell, color, iconButton, muted, num, panel, panelHead, panelTitle, right, signed, sub, th } from "./format";
+import IndexChartModal from "./IndexChartModal";
+
+// Exchange rates are quoted to four decimals and have no currency sign of their own (2026-12-29).
+const isFx = (i: IndexItem) => i.group === "Currencies";
 
 const IndicesPanel: React.FC<{ live?: IndexItem[] }> = ({ live }) => {
   const [lang] = useLang();
@@ -13,6 +17,7 @@ const IndicesPanel: React.FC<{ live?: IndexItem[] }> = ({ live }) => {
   const [st, setSt] = React.useState<IndicesState | null>(null);
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  const [chart, setChart] = React.useState<IndexItem | null>(null);   // the row whose chart is open
 
   const load = React.useCallback(() => {
     fetchIndices().then((r) => { setSt(r); setError(""); }).catch((e: Error) => setError(e.message));
@@ -42,7 +47,7 @@ const IndicesPanel: React.FC<{ live?: IndexItem[] }> = ({ live }) => {
     <div style={panel}>
       <div style={panelHead}>
         <div style={panelTitle}>📈 {L("Indices & markets", "指数与市场")} · {items.length}</div>
-        <span style={muted}>{L("Indices, index ETFs, gold, bitcoin and oil", "指数、指数 ETF、黄金、比特币和原油")} · CNBC, {hasLive ? L("refreshed with the holdings", "随持仓刷新") : L(`every ${st?.refresh_seconds ?? 60} s`, `每 ${st?.refresh_seconds ?? 60} 秒`)}, {L("may be delayed", "可能有延迟")}</span>
+        <span style={muted}>{L("Indices, index ETFs, gold, bitcoin, oil and the euro · click a row for its chart", "指数、指数 ETF、黄金、比特币、原油和欧元汇率 · 点击一行看走势")} · CNBC, {hasLive ? L("refreshed with the holdings", "随持仓刷新") : L(`every ${st?.refresh_seconds ?? 60} s`, `每 ${st?.refresh_seconds ?? 60} 秒`)}, {L("may be delayed", "可能有延迟")}</span>
       </div>
       {error ? <div style={{ ...muted, color: "#e57373" }}>{error}</div> : null}
       {items.length ? (
@@ -50,20 +55,23 @@ const IndicesPanel: React.FC<{ live?: IndexItem[] }> = ({ live }) => {
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 13.5 }}>
             <thead><tr><th style={th}>Index</th><th style={{ ...th, ...right }}>Last</th><th style={{ ...th, ...right }}>Today</th>
               <th style={{ ...th, ...right }}>Prev close</th><th style={th} /></tr></thead>
-            <tbody>{items.map((i) => (
-              <tr key={i.symbol} title={`${i.full_name || i.name} · ${i.symbol}${i.trade_time ? ` · last ${i.trade_time}` : ""}`}>
+            <tbody>{items.map((i) => { const dp = isFx(i) ? 4 : 2; return (
+              <tr key={i.symbol} onClick={() => setChart(i)} style={{ cursor: "pointer" }}
+                  title={`${i.full_name || i.name} · ${i.symbol}${i.trade_time ? ` · last ${i.trade_time}` : ""} · ${L("click for the chart", "点击看走势")}`}>
                 <td style={cell}><b>{i.name}</b><span style={sub}>{i.symbol} · {i.group}</span></td>
-                <td style={{ ...cell, ...right }}>{num(i.price)}</td>
+                <td style={{ ...cell, ...right }}>{num(i.price, dp)}</td>
                 <td style={{ ...cell, ...right, color: color(i.change_pct) }}>
                   <b>{i.change_pct != null ? `${i.change_pct > 0 ? "+" : ""}${i.change_pct.toFixed(2)}%` : "—"}</b>
-                  <span style={{ ...sub, color: color(i.change) }}>{i.change != null ? signed(i.change) : ""}</span>
+                  <span style={{ ...sub, color: color(i.change) }}>
+                    {i.change == null ? "" : isFx(i) ? `${i.change > 0 ? "+" : ""}${num(i.change, dp)}` : signed(i.change)}
+                  </span>
                 </td>
-                <td style={{ ...cell, ...right }}>{num(i.prev_close)}</td>
-                <td style={cell}>
+                <td style={{ ...cell, ...right }}>{num(i.prev_close, dp)}</td>
+                <td style={cell} onClick={(e) => e.stopPropagation()}>
                   <button style={iconButton} disabled={busy} title="Remove from this list" onClick={() => void toggle(i.symbol, false)}>✕</button>
                 </td>
               </tr>
-            ))}</tbody>
+            ); })}</tbody>
           </table>
         </div>
       ) : st ? <div style={muted}>No indices shown. Pick some below.</div> : null}
@@ -80,6 +88,7 @@ const IndicesPanel: React.FC<{ live?: IndexItem[] }> = ({ live }) => {
           </select>
         </div>
       ) : null}
+      {chart ? <IndexChartModal symbol={chart.symbol} title={chart.name} onClose={() => setChart(null)} /> : null}
     </div>
   );
 };

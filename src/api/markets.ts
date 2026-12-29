@@ -702,6 +702,23 @@ export interface IndicesState {
 }
 export const fetchIndices = () => call<IndicesState>("/indices");
 export const setIndexShown = (symbol: string, shown: boolean) => post<IndicesState>("/indices", { symbol, shown });
+/** A catalog index's or currency's chart (2026-12-29): closes only, t = epoch seconds (intraday) or YYYY-MM-DD. */
+export type IndexChartRange = "1d" | "1w" | "1m" | "3m" | "6m" | "1y" | "5y" | "max";
+export interface IndexChart {
+  symbol: string;
+  name: string;
+  group: string;
+  range: IndexChartRange;
+  intraday: boolean;
+  decimals: number;
+  points: { t: number | string; c: number }[];
+  first: number | null;
+  last: number | null;
+  change: number | null;
+  change_pct: number | null;
+}
+export const fetchIndexChart = (symbol: string, range: IndexChartRange) =>
+  call<IndexChart>(`/indices/chart?symbol=${encodeURIComponent(symbol)}&range=${range}`);
 export const fetchBriefs = (kind = "", q = "") => {
   const qs = new URLSearchParams();
   if (kind) qs.set("kind", kind);
