@@ -483,7 +483,7 @@ const Holdings: React.FC = () => {
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 12, marginBottom: 16 }}>
         <Kpi label="Market value / cost" main={<>{usd(t.market_value)}<span style={{ fontSize: 14, color: "#99a0a8", fontWeight: 600 }}> / {usd(t.cost)}</span></>}
              sub={<>{t.cost > 0 ? <>Value is <span style={{ color: color(t.market_value - t.cost) }}>{(t.market_value / t.cost * 100).toFixed(1)}%</span></> : null}
-               {cny(t.market_value) ? ` · ${cny(t.market_value)}` : ""}<br />FIFO cost {usd(t.fifo_cost)}
+               {cny(t.market_value) ? <>{" · "}<span title={tr(pageLang, "Market value / total invested, in CNY", "市值 / 总投入（人民币）")}>{cny(t.market_value)} / {cny(t.cost).replace("≈ ", "")}</span></> : null}<br />FIFO cost {usd(t.fifo_cost)}
                {(t.unpriced_count ?? 0) > 0 ? <><br />Excl. {t.unpriced_count} unpriced (all cost {usd(t.total_cost_all)})</> : null}</>} />
         <Kpi label="Unrealised P&L" main={signed(t.unrealized)} tint={color(t.unrealized)}
              sub={<><span style={{ color: color(t.unrealized) }}>{pct(t.unrealized_pct)}</span><br />FIFO <span style={{ color: color(t.fifo_unrealized) }}>{signed(t.fifo_unrealized)}</span>
